@@ -63,8 +63,25 @@ function msToISO(ms) {
 }
 
 function resolveProjectSyncId(localProjectId) {
+  if (localProjectId === null || localProjectId === undefined) return null;
   const project = projects.find((p) => p.id === localProjectId);
-  return project ? project.syncId || null : null;
+  if (project) return project.syncId || null;
+  // deleteProject() removes the project from projects[] before its
+  // children's deletion ops push — its pendingDeletions snapshot still
+  // knows the server id, so those deletions don't get stuck forever.
+  const deleted = pendingDeletions.find(
+    (pd) => pd.table === "projects" && pd.id === localProjectId && pd.record,
+  );
+  return deleted ? deleted.record.syncId || null : null;
+}
+
+// The server project id a shift/expense/invoice push should carry, or null
+// if it can't be determined. record.projectSyncId is a hint set only on
+// synthetic records built straight from a server row (applyShiftRow()'s
+// absorbed-orphan re-delete), where the row's own project_id is known even
+// if that project never reached this device.
+function projectSyncIdForPush(record) {
+  return record.projectSyncId || resolveProjectSyncId(record.projectId);
 }
 
 function resolveLocalProjectId(projectSyncId) {
@@ -155,7 +172,7 @@ function shiftToParams(record) {
   const isActive = record.startTimeISO === undefined;
   return {
     p_id: record.syncId,
-    p_project_id: resolveProjectSyncId(record.projectId),
+    p_project_id: projectSyncIdForPush(record),
     p_status: isActive ? "active" : "completed",
     p_clock_in: isActive ? msToISO(record.startTime) : record.startTimeISO,
     p_clock_out: isActive ? null : record.endTimeISO,
@@ -324,6 +341,7 @@ function applyShiftRow(row) {
       enqueueSyncOp("shifts", {
         syncId: row.id,
         projectId: localProjectId,
+        projectSyncId: row.project_id, // see projectSyncIdForPush()
         startTimeISO: row.clock_in,
         endTimeISO: row.clock_out,
         breakMs: Number(row.total_break_ms) || 0,
@@ -370,7 +388,7 @@ function applyShiftRow(row) {
 function expenseToParams(record) {
   return {
     p_id: record.syncId,
-    p_project_id: resolveProjectSyncId(record.projectId),
+    p_project_id: projectSyncIdForPush(record),
     p_amount: Number(record.amount) || 0,
     p_description: record.title || null,
     p_expense_date: expenseDateToISO(record.date),
@@ -414,7 +432,7 @@ function applyExpenseRow(row) {
 function invoiceToParams(record) {
   return {
     p_id: record.syncId,
-    p_project_id: resolveProjectSyncId(record.projectId),
+    p_project_id: projectSyncIdForPush(record),
     p_invoice_number: parseInt(record.invoiceNumber, 10) || 0,
     p_language: record.language || "en",
     p_discount: Number(record.discount) || 0,
@@ -693,6 +711,19 @@ function clearSyncConflict(table, id) {
   }
 }
 
+// One warning per record per session — the deferred op is retried every
+// cycle (every 30s while visible), and repeating the same warning that
+// often would just bury everything else in the console.
+const _unresolvedProjectWarned = new Set();
+function warnUnresolvedProjectOnce(table, record) {
+  const key = `${table}:${record.syncId}`;
+  if (_unresolvedProjectWarned.has(key)) return;
+  _unresolvedProjectWarned.add(key);
+  console.warn(
+    `WorkLog Pro: not pushing ${table} record ${record.syncId} — its project (local id ${record.projectId}) can't be resolved to a server id. Keeping it queued; it will push once the project is known.`,
+  );
+}
+
 async function pushOneOp(client, op) {
   const { table, record } = op;
 
@@ -713,6 +744,21 @@ async function pushOneOp(client, op) {
       return "adopted-server";
     }
     return "pushed";
+  }
+
+  // Never push a child record with project_id null. On an insert that
+  // would create an orphan no device can show under any project. (The
+  // server's upsert RPCs also coalesce project_id on update since
+  // migration 006, so an existing row's project can't be erased either way.)
+  // Checked BEFORE invoice-number reconciliation, so a deferred invoice
+  // never burns a server-assigned number. The op stays queued; it pushes
+  // once its project resolves (e.g. the project pulls down).
+  if (
+    (table === "shifts" || table === "expenses" || table === "invoices") &&
+    !projectSyncIdForPush(record)
+  ) {
+    warnUnresolvedProjectOnce(table, record);
+    return "deferred";
   }
 
   // A2 — see reconcileInvoiceNumberIfNeeded()'s own comment. `record` (and
@@ -799,6 +845,10 @@ async function pushPendingOps() {
   for (const op of ordered) {
     try {
       const outcome = await pushOneOp(client, op);
+      // Left queued on purpose, and NOT a failure: skipping it (rather
+      // than break) keeps one unresolvable record from blocking every op
+      // queued behind it.
+      if (outcome === "deferred") continue;
       if (outcome === "adopted-server" || outcome === "conflict") {
         result.changed = true;
       }
