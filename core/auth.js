@@ -159,9 +159,13 @@ function computeSyncStatus() {
       dot: "bg-slate-400",
     };
   }
+  // "Synced" is only ever shown when nothing is waiting: no queued op
+  // (deferred, failed or not yet pushed) and no unresolved conflict.
+  const pending = typeof getPendingOpCount === "function" ? getPendingOpCount() : 0;
+  const pendingText = `${pending} change${pending === 1 ? "" : "s"}`;
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return {
-      label: "Offline — changes saved locally",
+      label: pending > 0 ? `Offline — ${pendingText} saved locally` : "Offline — changes saved locally",
       short: "Offline",
       detail: "Offline — changes are saved locally and will sync when you're back online.",
       dot: "bg-amber-500",
@@ -173,10 +177,29 @@ function computeSyncStatus() {
   }
   if (activity === "error") {
     return {
-      label: "Sync issue — retrying",
+      label: pending > 0 ? `Sync issue — ${pendingText} waiting, retrying` : "Sync issue — retrying",
       short: "Retrying",
       detail: "The last sync attempt failed — changes are saved locally and will retry automatically.",
       dot: "bg-destructive",
+    };
+  }
+  const conflictCount = (syncConflicts || []).filter(
+    (c) => c.table === "invoices" || (c.table === "shifts" && c.verified),
+  ).length;
+  if (conflictCount > 0) {
+    return {
+      label: `Sync conflict — action needed (${conflictCount})`,
+      short: "Conflict",
+      detail: "Something couldn't sync automatically — see Sync Conflicts in Settings.",
+      dot: "bg-destructive",
+    };
+  }
+  if (pending > 0) {
+    return {
+      label: `${pendingText} waiting to sync`,
+      short: `${pending} pending`,
+      detail: `${pendingText} saved on this device ${pending === 1 ? "hasn't" : "haven't"} reached the server yet.`,
+      dot: "bg-amber-500",
     };
   }
   if (activity === "ok") {
@@ -250,6 +273,13 @@ function handleDismissShiftConflict(id) {
     (c) => c.table === "shifts" && c.id === id,
   );
   if (!conflict) return;
+  if (conflict.kind === "server-active") {
+    const okDismiss = confirm(
+      "Hide this notice?\n\nNothing is deleted. Your running shift still won't sync while the other shift stays active on the server.",
+    );
+    if (okDismiss) clearSyncConflict("shifts", id);
+    return;
+  }
   const d = describeConflictShift(conflict);
   const ok = confirm(
     `Discard this shift for good?\n\n` +
@@ -258,6 +288,51 @@ function handleDismissShiftConflict(id) {
   );
   if (!ok) return;
   clearSyncConflict("shifts", id);
+}
+
+function handleResumeStaleShift(id) {
+  const conflict = (syncConflicts || []).find(
+    (c) => c.table === "shifts" && c.kind === "stale" && c.id === id,
+  );
+  if (!conflict) return;
+  const d = describeConflictShift(conflict);
+  const ok = confirm(
+    `Resume this shift as your running shift?\n\nStarted ${d.started} (${d.project}, break ${d.breakText}).\n\n` +
+      `Its timer counts from that start time. If it should have ended long ago, discard it and add a manual entry instead.`,
+  );
+  if (!ok) return;
+  if (!resumeStaleShift(id)) alert("Clock out of the current shift first.");
+  renderUI();
+}
+
+function handleDiscardStaleShift(id) {
+  const conflict = (syncConflicts || []).find(
+    (c) => c.table === "shifts" && c.kind === "stale" && c.id === id,
+  );
+  if (!conflict) return;
+  const d = describeConflictShift(conflict);
+  const ok = confirm(
+    `Discard this shift?\n\nStarted ${d.started} (${d.project}, break ${d.breakText}).\n\n` +
+      `No hours are recorded for it. It's removed on every device, and from the server for good within 7 days.`,
+  );
+  if (!ok) return;
+  discardStaleShift(id);
+  renderUI();
+}
+
+function handleDiscardServerActiveShift(id) {
+  const conflict = (syncConflicts || []).find(
+    (c) => c.table === "shifts" && c.kind === "server-active" && c.id === id,
+  );
+  if (!conflict || !conflict.other) return;
+  const d = describeConflictShift({ shift: conflict.other });
+  const ok = confirm(
+    `Discard the server's shift?\n\nStarted ${d.started} (${d.project}, break ${d.breakText}).\n\n` +
+      `No hours are recorded for it. Your own running shift then syncs normally.`,
+  );
+  if (!ok) return;
+  discardServerActiveShift(id);
+  renderUI();
 }
 
 function renderAuthSettings() {
@@ -316,9 +391,53 @@ function renderSyncConflicts() {
         <span>${label}: number conflicts with an invoice from another device. Open it, change the number, and re-export if needed.</span>
       </li>`;
   });
+  const btnPrimary =
+    "min-h-[44px] px-3 py-2 bg-primary hover:bg-primary/90 text-white font-semibold rounded-xl transition";
+  const btnDanger = "min-h-[44px] px-3 py-2 font-semibold text-destructive underline";
+  const details = (d) => `<dl class="grid grid-cols-[auto_1fr] gap-x-2 text-slate-700">
+            <dt class="text-slate-500">Started</dt><dd class="font-medium">${escapeHtml(d.started)}</dd>
+            <dt class="text-slate-500">Project</dt><dd class="font-medium">${escapeHtml(d.project)}</dd>
+            <dt class="text-slate-500">Break</dt><dd class="font-medium">${escapeHtml(d.breakText)}</dd>
+          </dl>`;
   const shiftItems = shiftConflicts.map((c) => {
     const d = describeConflictShift(c);
     const id = escapeHtml(String(c.id));
+    if (c.kind === "stale") {
+      const canResume = typeof canResumeStaleShift === "function" && canResumeStaleShift(c);
+      const resumeControl = canResume
+        ? `<button type="button" onclick="handleResumeStaleShift('${id}')" class="${btnPrimary}">Resume it</button>`
+        : `<span class="block text-slate-500">Clock out of the current shift first to resume this one.</span>`;
+      return `<li class="flex items-start gap-1.5">
+        <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5 shrink-0"></i>
+        <div class="flex-1 space-y-1.5">
+          <p>A shift from another device has been "running" for more than a day, so it wasn't started here automatically:</p>
+          ${details(d)}
+          <div class="flex flex-wrap items-center gap-2">
+            ${resumeControl}
+            <button type="button" onclick="handleDiscardStaleShift('${id}')" class="${btnDanger}">Discard it</button>
+          </div>
+        </div>
+      </li>`;
+    }
+    if (c.kind === "server-active") {
+      const o = c.other ? describeConflictShift({ shift: c.other }) : null;
+      const body = o
+        ? `<p>Your running shift couldn't sync: another active shift already exists on the server:</p>${details(o)}`
+        : `<p>Your running shift couldn't sync: the server reports another active shift, but it isn't visible (it may be a deleted shift the server still counts as active).</p>`;
+      const discardControl = o
+        ? `<button type="button" onclick="handleDiscardServerActiveShift('${id}')" class="${btnPrimary}">Discard the server's shift</button>`
+        : "";
+      return `<li class="flex items-start gap-1.5">
+        <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5 shrink-0"></i>
+        <div class="flex-1 space-y-1.5">
+          ${body}
+          <div class="flex flex-wrap items-center gap-2">
+            ${discardControl}
+            <button type="button" onclick="handleDismissShiftConflict('${id}')" class="${btnDanger}">Dismiss</button>
+          </div>
+        </div>
+      </li>`;
+    }
     const canKeep =
       typeof canKeepConflictShiftInstead === "function" &&
       canKeepConflictShiftInstead(c);

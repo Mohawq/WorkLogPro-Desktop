@@ -251,8 +251,117 @@ function recordActiveShiftConflict(loser, winner) {
   return true;
 }
 
+// A remote active shift whose clock-in is older than this is never adopted
+// as the running shift automatically. A real shift doesn't run for a day;
+// one that "does" is a leftover (a lost local clock-out, an abandoned
+// device, an old queued push finally landing). Adopting it silently is
+// what produced the 1181-hour running shift on 2026-12-02. It's surfaced
+// in Sync Conflicts instead, with Resume / Discard.
+const STALE_ACTIVE_SHIFT_MS = 24 * 60 * 60 * 1000;
+
+function isStaleActiveShiftRow(row) {
+  const clockIn = Date.parse(row && row.clock_in);
+  return (
+    Number.isFinite(clockIn) && getMsTimestamp() - clockIn > STALE_ACTIVE_SHIFT_MS
+  );
+}
+
+// Every soft-delete of a shift this file issues (a set-aside double
+// clock-in, a discarded stale shift, a discarded server-side blocker)
+// pushes the row as COMPLETED + deleted, not active + deleted. A deleted
+// row's other columns don't matter to anyone (receivers just remove it),
+// but a row left with status 'active' can keep tripping the server's
+// one-active-shift-per-user unique index if that index doesn't exclude
+// deleted rows. clock_out = clock_in keeps it a zero-length shift.
+function buildShiftTombstone(syncId, shift, deletedAt) {
+  const s = shift || {};
+  const startISO = msToISO(getMsTimestamp(s.startTime));
+  return {
+    id: syncId,
+    syncId,
+    projectId: s.projectId || null,
+    startTimeISO: startISO,
+    endTimeISO: startISO,
+    breakMs: 0,
+    netDurationMs: 0,
+    hourlyRate: null,
+    notes: s.notes || "",
+    deletedAt,
+  };
+}
+
+function softDeleteShiftBySyncId(syncId, shift) {
+  const now = getMsTimestamp();
+  const tombstone = buildShiftTombstone(syncId, shift, now);
+  stampAndSync("logs", tombstone);
+  pendingDeletions = pendingDeletions.filter(
+    (pd) => !(pd.table === "logs" && pd.record && pd.record.syncId === syncId),
+  );
+  pendingDeletions.push({
+    table: "logs",
+    id: syncId,
+    deletedAt: tombstone.deletedAt,
+    synced: false,
+    record: { ...tombstone },
+  });
+}
+
+function shiftSnapshot(shift) {
+  return {
+    projectId: shift.projectId || null,
+    startTime: shift.startTime,
+    breakStart: shift.breakStart || null,
+    totalBreakMs: Number(shift.totalBreakMs) || 0,
+    notes: shift.notes || "",
+  };
+}
+
+// kind "stale": a remote active shift older than STALE_ACTIVE_SHIFT_MS
+// that this device refused to adopt. Verified from the start (nothing to
+// look up: it IS active on the server, that's how it got here).
+function recordStaleShiftConflict(incoming) {
+  if (!incoming || !incoming.syncId || hasSyncConflict("shifts", incoming.syncId)) {
+    return false;
+  }
+  console.warn(
+    "WorkLog Pro: not adopting a remote running shift that started more than 24h ago — listed in Sync Conflicts instead:",
+    incoming.syncId,
+  );
+  syncConflicts.push({
+    table: "shifts",
+    kind: "stale",
+    id: incoming.syncId,
+    detectedAt: getMsTimestamp(),
+    verified: true,
+    shift: shiftSnapshot(incoming),
+  });
+  return true;
+}
+
 function applyShiftRow(row) {
   const rowUpdated = getMsTimestamp(row.updated_at);
+  // A stale-shift or server-blocker conflict about this row is moot once
+  // the row is no longer an active shift (another device clocked it out
+  // or discarded it).
+  if (row.deleted_at || row.status !== "active") {
+    const before = syncConflicts.length;
+    syncConflicts = syncConflicts.filter(
+      (c) =>
+        !(
+          c.table === "shifts" &&
+          ((c.kind === "stale" && c.id === row.id) ||
+            (c.kind === "server-active" && c.otherId === row.id))
+        ),
+    );
+    if (syncConflicts.length !== before) {
+      applyShiftRowCore(row, rowUpdated);
+      return true;
+    }
+  }
+  return applyShiftRowCore(row, rowUpdated);
+}
+
+function applyShiftRowCore(row, rowUpdated) {
   const localProjectId = resolveLocalProjectId(row.project_id);
   const matchesCurrentShift = !!(
     currentShift && currentShift.syncId === row.id
@@ -281,6 +390,13 @@ function applyShiftRow(row) {
     if (logIdx === -1 && isSyncIdAbsorbedIntoMerge(row.id)) return false;
 
     const incoming = shiftRowToActiveShift(row);
+
+    // Never silently adopt a shift that's been "running" for over a day
+    // (see STALE_ACTIVE_SHIFT_MS). Updates to the shift this device is
+    // already running are still applied — that one is ours.
+    if (!matchesCurrentShift && isStaleActiveShiftRow(row)) {
+      return recordStaleShiftConflict(incoming);
+    }
 
     // A DIFFERENT local currentShift already exists (two devices both
     // think they clocked in) — LWW picks the winner, the loser is held
@@ -746,6 +862,29 @@ async function pushOneOp(client, op) {
     return "pushed";
   }
 
+  // A queued ACTIVE-shift snapshot (currentShift shape, no startTimeISO)
+  // is only meaningful while it's still this device's running shift.
+  // Clock-out, discard and keep-instead all re-queue the same syncId, which
+  // replaces this op in place — so one that's left over describes a shift
+  // this device no longer has (lost or replaced locally). Pushing it would
+  // resurrect a "running" shift on the server that every device then
+  // adopts. Exactly that happened on 2026-12-02: an 11-day-old snapshot
+  // (queued 2026-11-21, then blocked by the server's one-active index)
+  // finally pushed once the blocker was deleted. Dropped, never pushed.
+  // Deletions (deletedAt set) are always pushed.
+  if (
+    table === "shifts" &&
+    record.startTimeISO === undefined &&
+    !record.deletedAt &&
+    !(currentShift && currentShift.syncId === record.syncId)
+  ) {
+    console.warn(
+      "WorkLog Pro: dropping a queued running-shift snapshot that is no longer this device's running shift (not pushed):",
+      record.syncId,
+    );
+    return "dropped";
+  }
+
   // Never push a child record with project_id null. On an insert that
   // would create an orphan no device can show under any project. (The
   // server's upsert RPCs also coalesce project_id on update since
@@ -800,6 +939,15 @@ async function pushOneOp(client, op) {
       }
       return "conflict"; // caller removes the op from the queue; record itself is left untouched
     }
+    // The server's one-active-shift-per-user unique index rejected this
+    // active shift: another active row is in the way. Retrying can never
+    // succeed until that row goes, and the old behavior (throw -> break)
+    // also blocked every op queued behind it — for 11 days, in the
+    // 2026-12-02 incident. Surface it once and move on.
+    if (table === "shifts" && error.code === "23505") {
+      await recordServerActiveShiftConflict(client, record);
+      return "conflict";
+    }
     throw error;
   }
 
@@ -831,7 +979,10 @@ async function pushPendingOps() {
   if (!client) return result;
 
   const ops = await getAllPendingOps();
-  if (ops.length === 0) return result;
+  if (ops.length === 0) {
+    await refreshPendingOpCount();
+    return result;
+  }
 
   // Projects first — shifts/expenses/invoices reference project_id as a
   // server-side uuid FK, so a brand-new project must land before any
@@ -870,7 +1021,25 @@ async function pushPendingOps() {
     prunePendingDeletions();
     persistState();
   }
+  await refreshPendingOpCount();
   return result;
+}
+
+// Ops still in the queue (deferred, failed, or simply not pushed yet).
+// The status indicator never says "Synced" while this is above zero.
+// In-memory, refreshed after every push pass and every enqueue.
+let _pendingOpCount = 0;
+
+function getPendingOpCount() {
+  return _pendingOpCount;
+}
+
+async function refreshPendingOpCount() {
+  try {
+    _pendingOpCount = (await getAllPendingOps()).length;
+  } catch (err) {}
+  if (typeof renderSyncStatus === "function") renderSyncStatus();
+  return _pendingOpCount;
 }
 
 // ---------------------------------------------------------------------
@@ -1017,24 +1186,7 @@ async function verifyShiftConflicts(client) {
     // entry for the user to re-enter by hand. Same deletion pattern as
     // every other delete in the app (Rule 9).
     c.verified = true;
-    const tombstone = {
-      id: c.id,
-      syncId: c.id,
-      projectId: c.shift.projectId,
-      startTime: c.shift.startTime,
-      breakStart: c.shift.breakStart,
-      totalBreakMs: c.shift.totalBreakMs,
-      notes: c.shift.notes,
-      deletedAt: getMsTimestamp(),
-    };
-    stampAndSync("logs", tombstone);
-    pendingDeletions.push({
-      table: "logs",
-      id: c.id,
-      deletedAt: tombstone.deletedAt,
-      synced: false,
-      record: { ...tombstone },
-    });
+    softDeleteShiftBySyncId(c.id, c.shift);
     changed = true;
   }
 
@@ -1078,24 +1230,7 @@ function keepConflictShiftInstead(conflictId) {
   const winner = { ...currentShift };
 
   // 1. Soft-delete the current winner (Rule 9 pattern) and keep its data.
-  const winnerTombstone = {
-    id: winner.syncId,
-    syncId: winner.syncId,
-    projectId: winner.projectId,
-    startTime: winner.startTime,
-    breakStart: winner.breakStart || null,
-    totalBreakMs: Number(winner.totalBreakMs) || 0,
-    notes: winner.notes || "",
-    deletedAt: now,
-  };
-  stampAndSync("logs", winnerTombstone);
-  pendingDeletions.push({
-    table: "logs",
-    id: winner.syncId,
-    deletedAt: now,
-    synced: false,
-    record: { ...winnerTombstone },
-  });
+  softDeleteShiftBySyncId(winner.syncId, winner);
 
   // 2. Restore the conflict's shift as the running shift.
   const s = conflict.shift || {};
@@ -1132,6 +1267,120 @@ function keepConflictShiftInstead(conflictId) {
     },
   });
 
+  persistState();
+  return true;
+}
+
+// Stale shift (kind "stale") — "Resume it": the user says it really is
+// still running. Only while nothing else is running here.
+function canResumeStaleShift(conflict) {
+  return !!(conflict && conflict.kind === "stale" && !currentShift);
+}
+
+function resumeStaleShift(conflictId) {
+  const conflict = syncConflicts.find(
+    (c) => c.table === "shifts" && c.kind === "stale" && c.id === conflictId,
+  );
+  if (!canResumeStaleShift(conflict)) return false;
+  const s = conflict.shift || {};
+  pendingDeletions = pendingDeletions.filter(
+    (pd) => !(pd.table === "logs" && pd.record && pd.record.syncId === conflictId),
+  );
+  currentShift = {
+    syncId: conflictId,
+    projectId: s.projectId || activeProjectId,
+    startTime: s.startTime,
+    breakStart: s.breakStart || null,
+    totalBreakMs: Number(s.totalBreakMs) || 0,
+    notes: s.notes || "",
+  };
+  stampAndSync("logs", currentShift);
+  if (currentShift.projectId) activeProjectId = currentShift.projectId;
+  syncConflicts = syncConflicts.filter(
+    (c) => !(c.table === "shifts" && c.id === conflictId),
+  );
+  persistState();
+  return true;
+}
+
+// "Discard it": soft-delete via stampAndSync (Rule 9) — never a log entry.
+// The pendingDeletions tombstone also stops a late copy of the row from
+// bringing it back (isLocallyDeleted()).
+function discardStaleShift(conflictId) {
+  const conflict = syncConflicts.find(
+    (c) => c.table === "shifts" && c.kind === "stale" && c.id === conflictId,
+  );
+  if (!conflict) return false;
+  softDeleteShiftBySyncId(conflictId, conflict.shift);
+  syncConflicts = syncConflicts.filter(
+    (c) => !(c.table === "shifts" && c.id === conflictId),
+  );
+  persistState();
+  return true;
+}
+
+// kind "server-active": the server rejected this device's active shift
+// with 23505 on its one-active-shift-per-user index — another active row
+// is in the way. Recorded instead of retried forever; the local shift is
+// left untouched. otherId/other describe the blocking row, if the server
+// will show it (null if the blocker isn't visible as an active,
+// non-deleted row — e.g. the index also counts soft-deleted rows).
+async function recordServerActiveShiftConflict(client, record) {
+  let other = null;
+  try {
+    const { data } = await client
+      .from("shifts")
+      .select("*")
+      .eq("status", "active")
+      .is("deleted_at", null);
+    other =
+      (data || [])
+        .filter((r) => r.id !== record.syncId)
+        .sort((a, b) => getMsTimestamp(b.updated_at) - getMsTimestamp(a.updated_at))[0] ||
+      null;
+  } catch (err) {}
+
+  const existing = syncConflicts.find(
+    (c) => c.table === "shifts" && c.kind === "server-active" && c.id === record.syncId,
+  );
+  if (existing) {
+    existing.otherId = other ? other.id : null;
+    existing.other = other ? shiftSnapshot(shiftRowToActiveShift(other)) : null;
+  } else {
+    console.warn(
+      "WorkLog Pro: the server already has another active shift — this device's shift was not pushed. Listed in Sync Conflicts:",
+      { mine: record.syncId, blocking: other && other.id },
+    );
+    syncConflicts.push({
+      table: "shifts",
+      kind: "server-active",
+      id: record.syncId,
+      detectedAt: getMsTimestamp(),
+      verified: true,
+      otherId: other ? other.id : null,
+      other: other ? shiftSnapshot(shiftRowToActiveShift(other)) : null,
+    });
+  }
+  persistState();
+  if (typeof renderSyncConflicts === "function") renderSyncConflicts();
+}
+
+// "Discard the server's shift": soft-delete the blocking row, then queue
+// this device's own shift again so it pushes on the next cycle.
+function discardServerActiveShift(conflictId) {
+  const conflict = syncConflicts.find(
+    (c) => c.table === "shifts" && c.kind === "server-active" && c.id === conflictId,
+  );
+  if (!conflict || !conflict.otherId) return false;
+  softDeleteShiftBySyncId(conflict.otherId, conflict.other);
+  syncConflicts = syncConflicts.filter(
+    (c) => !(c.table === "shifts" && c.id === conflictId),
+  );
+  const mine =
+    currentShift && currentShift.syncId === conflictId
+      ? currentShift
+      : logs.find((l) => l.syncId === conflictId);
+  if (mine) stampAndSync("logs", mine);
   persistState();
   return true;
 }
@@ -1379,6 +1628,7 @@ let _scheduleSyncTimer = null;
 
 function scheduleSync(delayMs) {
   if (!isSupabaseConfigured()) return;
+  refreshPendingOpCount(); // fire-and-forget: status shows "N pending" right away
   if (_scheduleSyncTimer) clearTimeout(_scheduleSyncTimer);
   _scheduleSyncTimer = setTimeout(
     () => {
