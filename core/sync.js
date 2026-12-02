@@ -578,12 +578,23 @@ function invoiceToParams(record) {
         // exported === undefined.
         numberSource: record.numberSource || "local",
         exported: record.exported !== undefined ? !!record.exported : true,
+        // The invoice's own saved total. invoices has no total column, and
+        // re-deriving it from line items on pull can't tell a product
+        // invoice's covered shift rows apart for older records. Older
+        // pushes don't carry it; applyInvoiceRow() then falls back.
+        total: Number.isFinite(Number(record.total)) ? Number(record.total) : null,
       },
       items: record.lineItems || [],
     },
     p_created_at: record.createdAt || null,
     p_updated_at: msToISO(record.updatedAt),
     p_deleted_at: record.deletedAt ? msToISO(record.deletedAt) : null,
+    // Migration 007's parameter. Sent ONLY when the user chose "Keep both
+    // numbers" for this invoice: before 007 is applied the RPC has no such
+    // parameter, and always sending it would break every invoice push
+    // (PostgREST PGRST202). Omitted, 007's upsert_invoice keeps the stored
+    // value (coalesce), so it's never cleared by accident either.
+    ...(record.allowDuplicateNumber ? { p_allow_duplicate_number: true } : {}),
   };
 }
 
@@ -657,7 +668,17 @@ function applyInvoiceRow(row) {
     lineItems: items,
     discount,
     subtotal: itemsTotal,
-    total: Math.max(0, itemsTotal - discount),
+    total:
+      meta.total !== undefined && meta.total !== null && Number.isFinite(Number(meta.total))
+        ? Number(meta.total)
+        : Math.max(0, itemsTotal - discount),
+    // Migration 007's column; absent before it's applied (keep what's local).
+    allowDuplicateNumber:
+      row.allow_duplicate_number !== undefined
+        ? !!row.allow_duplicate_number
+        : existing
+          ? !!existing.allowDuplicateNumber
+          : false,
     includeSignature: !!row.include_signature,
     createdAt: row.created_at,
     updatedAt: rowUpdated,
@@ -840,6 +861,36 @@ function warnUnresolvedProjectOnce(table, record) {
   );
 }
 
+const _migration007Warned = new Set();
+function warnMissingMigration007Once(record) {
+  if (_migration007Warned.has(record.syncId)) return;
+  _migration007Warned.add(record.syncId);
+  console.warn(
+    `WorkLog Pro: invoice #${record.invoiceNumber} is set to "keep both numbers", but the server doesn't support that yet (run migrations/007_invoice_allow_duplicate_number.sql). Keeping it queued; it will push once 007 is applied.`,
+  );
+}
+
+// "Keep both numbers" on an invoice-number conflict (#15 EN and #15 AR on
+// 2026-12-02): the user confirms that this invoice may share its number,
+// typically because the document was already sent and must not be
+// renumbered. Sets the flag on that ONE invoice, clears its conflict, and
+// re-queues it so it reaches the server and the other devices (needs
+// migration 007; until then the op waits in the queue — see pushOneOp()).
+// Never called automatically; only from the conflict entry's button.
+function keepBothInvoiceNumbers(id) {
+  const inv = invoices.find((i) => i.id === id);
+  if (!inv) return false;
+  inv.allowDuplicateNumber = true;
+  stampAndSync("invoices", inv);
+  syncConflicts = syncConflicts.filter(
+    (c) => !(c.table === "invoices" && c.id === id),
+  );
+  persistState();
+  if (typeof renderSyncConflicts === "function") renderSyncConflicts();
+  if (typeof renderInvoiceHistory === "function") renderInvoiceHistory();
+  return true;
+}
+
 async function pushOneOp(client, op) {
   const { table, record } = op;
 
@@ -913,6 +964,19 @@ async function pushOneOp(client, op) {
   const { data, error } = await client.rpc(config.rpcName, params);
 
   if (error) {
+    // "Keep both numbers" was chosen, but migration 007 isn't applied yet,
+    // so upsert_invoice has no p_allow_duplicate_number parameter
+    // (PostgREST PGRST202). Keep the op queued without blocking the others.
+    // It pushes on its own once 007 is in, and the pending count stays honest.
+    if (
+      table === "invoices" &&
+      record.allowDuplicateNumber &&
+      (error.code === "PGRST202" ||
+        /allow_duplicate_number/.test(String(error.message || "")))
+    ) {
+      warnMissingMigration007Once(record);
+      return "deferred";
+    }
     // A3 — a genuine invoice-number collision, not a stale-write LWW case:
     // two different invoice ids (different p_id -> ON CONFLICT (id) never
     // even triggers) landed on the same invoice_number from two offline

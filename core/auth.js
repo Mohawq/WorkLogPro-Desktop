@@ -359,6 +359,25 @@ function renderAuthSettings() {
 // devices landed on the same number. Deliberately not auto-resolved (it
 // may involve a document already in a client's inbox); this just surfaces
 // it for the user to open the invoice, pick a new number, and re-export.
+// "Keep both numbers" on an invoice conflict. Sets the flag on this one
+// invoice only (never automatic) and re-pushes it; needs migration 007 on
+// the server, otherwise it waits in the sync queue (see core/sync.js).
+function handleKeepBothInvoiceNumbers(id) {
+  const inv = invoices.find((i) => i.id === id);
+  if (!inv) return;
+  const ok = confirm(
+    `Keep invoice #${inv.invoiceNumber} (${inv.language === "ar" ? "AR" : "EN"}, ${inv.dateIssued || "no date"}) with its current number?
+
+` +
+      `Another invoice already uses #${inv.invoiceNumber}. Both will keep that number, and this one will sync to your other devices. Nothing is renumbered.
+
+` +
+      `Only do this if the invoice was already sent with this number.`,
+  );
+  if (!ok) return;
+  keepBothInvoiceNumbers(id);
+}
+
 function renderSyncConflicts() {
   const section = document.getElementById("syncConflictsSection");
   const list = document.getElementById("syncConflictsList");
@@ -381,18 +400,24 @@ function renderSyncConflicts() {
   }
 
   section.classList.remove("hidden");
+  const btnPrimary =
+    "min-h-[44px] px-3 py-2 bg-primary hover:bg-primary/90 text-white font-semibold rounded-xl transition";
   const invoiceItems = invoiceConflicts.map((c) => {
     const inv = invoices.find((i) => i.id === c.id);
     const label = inv
       ? `Invoice #${escapeHtml(String(inv.invoiceNumber))} — ${escapeHtml(inv.dateIssued || "")}`
       : `An invoice (no longer in your local history)`;
+    const keepBoth = inv
+      ? `<div class="flex flex-wrap items-center gap-2"><button type="button" onclick="handleKeepBothInvoiceNumbers(${Number(c.id)})" class="${btnPrimary}">Keep both numbers</button></div>`
+      : "";
     return `<li class="flex items-start gap-1.5">
         <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5 shrink-0"></i>
-        <span>${label}: number conflicts with an invoice from another device. Open it, change the number, and re-export if needed.</span>
+        <div class="flex-1 space-y-1.5">
+          <p>${label}: number conflicts with another invoice. Either open it, change the number and re-export, or keep both invoices with the same number (for example, if this one was already sent).</p>
+          ${keepBoth}
+        </div>
       </li>`;
   });
-  const btnPrimary =
-    "min-h-[44px] px-3 py-2 bg-primary hover:bg-primary/90 text-white font-semibold rounded-xl transition";
   const btnDanger = "min-h-[44px] px-3 py-2 font-semibold text-destructive underline";
   const details = (d) => `<dl class="grid grid-cols-[auto_1fr] gap-x-2 text-slate-700">
             <dt class="text-slate-500">Started</dt><dd class="font-medium">${escapeHtml(d.started)}</dd>

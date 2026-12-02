@@ -1267,6 +1267,11 @@
           // toggleInvoicePaid() ever changes these.
           paid: existingIdx !== -1 ? !!invoices[existingIdx].paid : false,
           paidAt: existingIdx !== -1 ? invoices[existingIdx].paidAt || null : null,
+          // Set only by "Keep both numbers" (core/sync.js's
+          // keepBothInvoiceNumbers()). A re-export must carry it over, or
+          // the next push would collide on the shared number again.
+          allowDuplicateNumber:
+            existingIdx !== -1 ? !!invoices[existingIdx].allowDuplicateNumber : false,
           // Only the on/off choice is saved, never the image itself — it
           // stays stored once in settings (signatureImage) and is resolved
           // fresh whenever this invoice is reopened or re-exported.

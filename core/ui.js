@@ -224,7 +224,7 @@
                             <button onclick="editLog(${log.id})" class="text-slate-400 hover:text-indigo-600 transition px-2 py-1" title="Edit Entry">
                                 <i class="fa-solid fa-pen"></i>
                             </button>
-                            <button onclick="deleteLog(${log.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Entry">
+                            <button onclick="confirmDeleteLog(${log.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Entry">
                                 <i class="fa-solid fa-trash-can"></i>
                             </button>
                         </div>
@@ -404,6 +404,43 @@
         toggleManualEntryModal();
       }
 
+      // The trash buttons used to delete on a single click, right next to
+      // the edit button (the 11/29 shift was removed that way 10 s after
+      // clock-out). Same style as confirmDeleteProject(): name exactly what
+      // goes, say it can't be undone. deleteLog()/deleteExpense() stay
+      // unconfirmed for internal callers.
+      function confirmDeleteLog(id) {
+        const log = logs.find((l) => l.id === id);
+        if (!log) return;
+        const hours = (Number(log.netDurationMs) || 0) / (1000 * 60 * 60);
+        const pay = hours * (Number(log.hourlyRate) || getActiveRate());
+        const fmt = (iso) => {
+          const d = iso ? new Date(iso) : null;
+          return d && !isNaN(d.getTime())
+            ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            : "?";
+        };
+        const confirmed = confirm(
+          `Delete the time entry for ${log.date || "this day"}?
+
+${fmt(log.startTimeISO)} – ${fmt(log.endTimeISO)}, ${hours.toFixed(2)} hours ($${pay.toFixed(2)}). This cannot be undone.`,
+        );
+        if (!confirmed) return;
+        deleteLog(id);
+      }
+
+      function confirmDeleteExpense(id) {
+        const exp = expenses.find((e) => e.id === id);
+        if (!exp) return;
+        const confirmed = confirm(
+          `Delete the expense "${exp.title || "Untitled"}"?
+
+$${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${exp.fileName ? ", including its attached receipt" : ""}. This cannot be undone.`,
+        );
+        if (!confirmed) return;
+        deleteExpense(id);
+      }
+
       function deleteLog(id) {
         const record = logs.find((l) => l.id === id);
         if (record) {
@@ -528,7 +565,7 @@
                     <td class="px-6 py-4 font-semibold text-purple-600 whitespace-nowrap">$${item.amount.toFixed(2)}</td>
                     <td class="px-6 py-4 whitespace-nowrap">${fileButtonHtml}</td>
                     <td class="px-6 py-4 text-right whitespace-nowrap">
-                        <button onclick="deleteExpense(${item.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Expense">
+                        <button onclick="confirmDeleteExpense(${item.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Expense">
                             <i class="fa-solid fa-trash-can"></i>
                         </button>
                     </td>
