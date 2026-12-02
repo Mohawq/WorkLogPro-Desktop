@@ -48,8 +48,9 @@
 --     sets deleted_at, whose realtime payload carries the full new row).
 --     The only hard DELETEs come from the 7-day pg_cron purge, which the
 --     client deliberately ignores.
---   * Any change to the upsert_* RPCs — the trigger below sets
---     server_updated_at on every insert/update, whatever wrote the row.
+--   * Any upsert_* RPC change for server_updated_at — the trigger below
+--     sets it on every insert/update, whatever wrote the row. (The only
+--     RPC change is section 0b's upsert_shift cleanup.)
 
 begin;
 
