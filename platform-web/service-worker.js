@@ -23,7 +23,7 @@
 // MIX of cache-first (stale) core files and network-fresh sync files, and
 // an offline launch couldn't load sync.js at all (ui.js then threw on
 // isSupabaseConfigured). Every core file now updates together, on bump.
-const CACHE_NAME = "worklogpro-shell-v7";
+const CACHE_NAME = "worklogpro-shell-v8";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.

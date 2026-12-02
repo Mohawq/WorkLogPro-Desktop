@@ -79,6 +79,7 @@
       // All state lives in one versioned localStorage envelope (STORAGE_KEY) instead of
       // four independent keys, so future changes to the stored shape can be migrated in
       // one place (see loadStoredData) instead of silently corrupting old users' data.
+      let persistErrorAlerted = false;
       function persistState() {
         try {
           localStorage.setItem(
@@ -101,7 +102,35 @@
               syncConflicts,
             }),
           );
-        } catch (e) {}
+          persistErrorAlerted = false;
+          return true;
+        } catch (e) {
+          // Used to be swallowed silently, so a full localStorage (usually
+          // from large receipt attachments) lost every later change with no
+          // sign anything was wrong. Now it's always logged and the user is
+          // told once. The alert re-arms only after a save succeeds, so a
+          // failure on every keystroke can't pop a dialog each time.
+          console.error(
+            "[storage] Saving failed. Your latest changes are NOT stored on this device:",
+            e,
+          );
+          if (!persistErrorAlerted) {
+            persistErrorAlerted = true;
+            const full =
+              e &&
+              (e.name === "QuotaExceededError" ||
+                e.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+                e.code === 22);
+            try {
+              alert(
+                full
+                  ? "Your device storage for WorkLog Pro is full, so your latest changes could NOT be saved.\n\nExport a backup now (Backup/Restore), then remove large receipt attachments to free space."
+                  : `Your latest changes could NOT be saved on this device (${(e && e.message) || e}).\n\nExport a backup now (Backup/Restore) so nothing is lost.`,
+              );
+            } catch (alertErr) {}
+          }
+          return false;
+        }
       }
 
       // Maps a wt_state array name to the Supabase table it syncs to —
