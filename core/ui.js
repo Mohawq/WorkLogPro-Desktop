@@ -224,7 +224,7 @@
                             <button onclick="editLog(${log.id})" class="text-slate-400 hover:text-indigo-600 transition px-2 py-1" title="Edit Entry">
                                 <i class="fa-solid fa-pen"></i>
                             </button>
-                            <button onclick="deleteLog(${log.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Entry">
+                            <button onclick="confirmDeleteLog(${log.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Entry">
                                 <i class="fa-solid fa-trash-can"></i>
                             </button>
                         </div>
@@ -404,6 +404,43 @@
         toggleManualEntryModal();
       }
 
+      // The trash buttons used to delete on a single click, right next to
+      // the edit button (the 11/29 shift was removed that way 10 s after
+      // clock-out). Same style as confirmDeleteProject(): name exactly what
+      // goes, say it can't be undone. deleteLog()/deleteExpense() stay
+      // unconfirmed for internal callers.
+      function confirmDeleteLog(id) {
+        const log = logs.find((l) => l.id === id);
+        if (!log) return;
+        const hours = (Number(log.netDurationMs) || 0) / (1000 * 60 * 60);
+        const pay = hours * (Number(log.hourlyRate) || getActiveRate());
+        const fmt = (iso) => {
+          const d = iso ? new Date(iso) : null;
+          return d && !isNaN(d.getTime())
+            ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            : "?";
+        };
+        const confirmed = confirm(
+          `Delete the time entry for ${log.date || "this day"}?
+
+${fmt(log.startTimeISO)} – ${fmt(log.endTimeISO)}, ${hours.toFixed(2)} hours ($${pay.toFixed(2)}). This cannot be undone.`,
+        );
+        if (!confirmed) return;
+        deleteLog(id);
+      }
+
+      function confirmDeleteExpense(id) {
+        const exp = expenses.find((e) => e.id === id);
+        if (!exp) return;
+        const confirmed = confirm(
+          `Delete the expense "${exp.title || "Untitled"}"?
+
+$${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${exp.fileName ? ", including its attached receipt" : ""}. This cannot be undone.`,
+        );
+        if (!confirmed) return;
+        deleteExpense(id);
+      }
+
       function deleteLog(id) {
         const record = logs.find((l) => l.id === id);
         if (record) {
@@ -528,7 +565,7 @@
                     <td class="px-6 py-4 font-semibold text-purple-600 whitespace-nowrap">$${item.amount.toFixed(2)}</td>
                     <td class="px-6 py-4 whitespace-nowrap">${fileButtonHtml}</td>
                     <td class="px-6 py-4 text-right whitespace-nowrap">
-                        <button onclick="deleteExpense(${item.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Expense">
+                        <button onclick="confirmDeleteExpense(${item.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Expense">
                             <i class="fa-solid fa-trash-can"></i>
                         </button>
                     </td>
@@ -603,6 +640,89 @@
         modal.classList.remove("flex");
       }
 
+      // Day key for matching an invoice line's date to a log's date. Both
+      // normally come from toLocaleDateString() on the same device (e.g.
+      // "11/21/2026"); pulled records and other locales are normalized so
+      // "11/21/2026", "21.11.2026" and "2026-11-21" all agree.
+      function invoiceDayKey(value) {
+        const s = String(value || "").trim();
+        let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+        if (m) return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+        m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+        if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+        m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+        return s;
+      }
+
+      // Which of a project's shifts/expenses no paid invoice covers.
+      //
+      // Coverage, per paid invoice line:
+      //  - work line with sourceLogSyncId (invoices saved from now on):
+      //    covers exactly that log.
+      //  - older work line without it: covers every log of that project on
+      //    the line's date (invoices never recorded which log a line came
+      //    from, only its date — after same-day merging there's one log
+      //    per project per day anyway).
+      //  - expense line with sourceExpenseSyncId: covers that expense.
+      //  - older expense line: covers one not-yet-covered expense with the
+      //    same title and amount. The auto-generated product line
+      //    ("Services Rendered") and other manual lines match nothing.
+      // Returns { total, logs, expenses } — the uncovered records.
+      function computeUnbilledPayout(projectId) {
+        const projectLogs = logs.filter((l) => l.projectId === projectId);
+        const projectExpenses = expenses.filter((e) => e.projectId === projectId);
+        const coveredLogSyncIds = new Set();
+        const coveredDays = new Set();
+        const coveredExpenseSyncIds = new Set();
+        const legacyExpenseLines = [];
+
+        invoices
+          .filter((inv) => inv.projectId === projectId && inv.paid && !inv.deletedAt)
+          .forEach((inv) => {
+            (inv.lineItems || []).forEach((li) => {
+              if (li.type === "work") {
+                if (li.sourceLogSyncId) coveredLogSyncIds.add(li.sourceLogSyncId);
+                else if (li.date) coveredDays.add(invoiceDayKey(li.date));
+              } else if (li.sourceExpenseSyncId) {
+                coveredExpenseSyncIds.add(li.sourceExpenseSyncId);
+              } else if (!li.isAutoGenerated) {
+                legacyExpenseLines.push(li);
+              }
+            });
+          });
+
+        const unbilledLogs = projectLogs.filter(
+          (l) =>
+            !(l.syncId && coveredLogSyncIds.has(l.syncId)) &&
+            !coveredDays.has(invoiceDayKey(l.date)),
+        );
+
+        const usedLines = new Set();
+        const unbilledExpenses = projectExpenses.filter((e) => {
+          if (e.syncId && coveredExpenseSyncIds.has(e.syncId)) return false;
+          const idx = legacyExpenseLines.findIndex(
+            (li, i) =>
+              !usedLines.has(i) &&
+              String(li.description || "").trim() === String(e.title || "").trim() &&
+              Math.abs((Number(li.amount) || 0) - (Number(e.amount) || 0)) < 0.005,
+          );
+          if (idx === -1) return true;
+          usedLines.add(idx);
+          return false;
+        });
+
+        let total = 0;
+        unbilledLogs.forEach((l) => {
+          const rate = Number(l.hourlyRate) || getProjectRate(projectId);
+          total += ((Number(l.netDurationMs) || 0) / (1000 * 60 * 60)) * rate;
+        });
+        unbilledExpenses.forEach((e) => {
+          total += Number(e.amount) || 0;
+        });
+        return { total, logs: unbilledLogs, expenses: unbilledExpenses };
+      }
+
       // Render summary statistics
       function renderStats() {
         let totalWorkedMs = 0;
@@ -624,32 +744,17 @@
         const totalWorkedHours = (totalWorkedMs / (1000 * 60 * 60)).toFixed(2);
         const grandTotalPayout = totalWorkEarnings + totalExpenses;
 
-        // Total Payout Due is what's still OWED — a paid invoice's amount
-        // (the actual saved invoice total, discount/manual line items and
-        // all, not a re-derivation from logs/expenses) comes back out here
-        // only. Work Earnings/Expenses above stay historical and
-        // unaffected by payment status.
-        let paidInvoicesTotal = 0;
-        invoices
-          .filter((inv) => inv.projectId === activeProjectId && inv.paid)
-          .forEach((inv) => {
-            paidInvoicesTotal += Number(inv.total) || 0;
-          });
-        const outstandingPayout = grandTotalPayout - paidInvoicesTotal;
-        // Clamped to zero rather than shown negative — a small negative
-        // value here only ever means residual rounding drift (e.g. an
-        // older invoice created before invoice totals and this stat were
-        // made to agree to the cent) or every dollar of this project
-        // already paid off; a freelancer's outstanding balance can't
-        // meaningfully go negative from normal use, so display would look
-        // broken rather than informative. The real fix is keeping the two
-        // calculations in agreement in the first place (see
-        // handleCreateInvoiceSubmit()'s workItems.hours comment) — this is
-        // just a display-level safety net on top of that.
-        const displayedOutstanding = Math.max(
-          0,
-          isNaN(outstandingPayout) ? 0 : outstandingPayout,
-        );
+        // Total Payout Due = the shifts and expenses NOT covered by any paid
+        // invoice (item-based) — see computeUnbilledPayout(). It used to be
+        // "everything earned minus paid invoice totals", which went to
+        // $0.00 (clamped) as soon as paid totals exceeded what's recorded:
+        // product invoices store a doubled total, invoices bill manual
+        // lines, and a log edited after invoicing changes the earned side
+        // only. Work Earnings/Expenses above stay historical totals.
+        const outstandingPayout = computeUnbilledPayout(activeProjectId).total;
+        const displayedOutstanding = isNaN(outstandingPayout)
+          ? 0
+          : outstandingPayout;
 
         document.getElementById("statWorkedHours").textContent =
           `${isNaN(totalWorkedHours) ? "0.00" : totalWorkedHours} hrs`;

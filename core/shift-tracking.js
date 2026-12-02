@@ -63,11 +63,41 @@
       }
 
       // Clock actions
-      function clockIn() {
+      let _clockInPending = false;
+
+      async function clockIn() {
         if (!activeProjectId) {
           alert("Select a project first.");
           return;
         }
+        if (currentShift || _clockInPending) return; // double-tap guard
+
+        // Signed in + online: a shift may already be running from another
+        // device that this one hasn't heard about yet — adopt it rather
+        // than starting a second, simultaneous one (core/sync.js's
+        // adoptServerActiveShift(), bounded to 2s). Offline or signed out
+        // it returns false immediately and this behaves exactly as before.
+        _clockInPending = true;
+        const clockInBtn = document.getElementById("clockInBtn");
+        if (clockInBtn) clockInBtn.disabled = true;
+        try {
+          if (
+            typeof adoptServerActiveShift === "function" &&
+            (await adoptServerActiveShift())
+          ) {
+            renderUI();
+            return;
+          }
+        } finally {
+          _clockInPending = false;
+        }
+        // A realtime event may have delivered a running shift while the
+        // check above was in flight.
+        if (currentShift) {
+          renderUI();
+          return;
+        }
+
         currentShift = {
           startTime: Date.now(),
           breakStart: null,

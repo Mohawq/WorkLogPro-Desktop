@@ -285,17 +285,34 @@
           </div>
         </div>
 
-        <!-- w-11/h-11 (44x44px) is the tap target itself, not just padding
-             around the icon — the icon glyph's own visual size is untouched,
-             per Apple HIG's 44x44pt minimum hit-area guidance. -->
-        <button
-          type="button"
-          onclick="openSettingsSheet()"
-          title="Settings"
-          class="w-11 h-11 shrink-0 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-300"
-        >
-          <i class="fa-solid fa-gear"></i>
-        </button>
+        <div class="flex items-center gap-3 shrink-0">
+          <!-- Sync status — core/auth.js's renderSyncStatus(). Display
+               only (not tappable), so no 44px target needed; compact
+               label via data-sync-short, full wording in the tooltip.
+               Hidden until the session check resolves / when Supabase
+               isn't configured. -->
+          <div
+            data-sync-status
+            data-sync-short
+            class="hidden flex items-center gap-1.5 text-xs text-slate-300 whitespace-nowrap"
+            aria-live="polite"
+          >
+            <span data-sync-dot class="inline-block w-2 h-2 rounded-full shrink-0 bg-slate-400"></span>
+            <span data-sync-text></span>
+          </div>
+
+          <!-- w-11/h-11 (44x44px) is the tap target itself, not just padding
+               around the icon — the icon glyph's own visual size is untouched,
+               per Apple HIG's 44x44pt minimum hit-area guidance. -->
+          <button
+            type="button"
+            onclick="openSettingsSheet()"
+            title="Settings"
+            class="w-11 h-11 shrink-0 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-300"
+          >
+            <i class="fa-solid fa-gear"></i>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -521,6 +538,13 @@
                     Signed in as
                     <span id="authUserEmail" class="font-medium"></span>
                   </p>
+                  <div
+                    data-sync-status
+                    class="hidden flex items-center gap-1.5 text-xs font-medium text-slate-600"
+                  >
+                    <span data-sync-dot class="inline-block w-2 h-2 rounded-full shrink-0 bg-slate-400"></span>
+                    <span data-sync-text></span>
+                  </div>
                   <p id="authLastSyncedText" class="text-xs text-slate-400">
                     Not synced yet
                   </p>

@@ -5,17 +5,38 @@
 // in core/ goes through them.
 
       // Export & Import Data Features
-      function exportData() {
-        const backupPayload = {
-          version: "1.0",
-          exportDate: new Date().toISOString(),
-          hourlyRate: hourlyRate,
-          currentShift: currentShift,
-          logs: logs,
-          expenses: expenses,
-        };
+      //
+      // Backup format 2.0 carries everything needed to rebuild this device:
+      // projects, every shift/expense (receipts included, as data URLs)/
+      // invoice with all their fields, the running shift, business name,
+      // signature, the invoice counter and open sync conflicts. Format 1.0
+      // (before 2026-12-02) held only hourlyRate, currentShift, logs and
+      // expenses: no projects, no invoices, no business name, signature or
+      // invoice counter.
+      const BACKUP_FORMAT_VERSION = "2.0";
 
-        const jsonStr = JSON.stringify(backupPayload, null, 2);
+      function buildBackupPayload() {
+        return {
+          app: "WorkLogPro",
+          version: BACKUP_FORMAT_VERSION,
+          schemaVersion: SCHEMA_VERSION,
+          exportDate: new Date().toISOString(),
+          projects,
+          activeProjectId,
+          currentShift,
+          logs,
+          expenses,
+          invoices,
+          nextInvoiceNumber,
+          businessName,
+          signatureImage,
+          syncConflicts,
+          hourlyRate, // legacy global rate, kept for older restore code
+        };
+      }
+
+      function exportData() {
+        const jsonStr = JSON.stringify(buildBackupPayload(), null, 2);
         const blob = new Blob([jsonStr], { type: "application/json" });
         const url = URL.createObjectURL(blob);
 
@@ -28,48 +49,205 @@
         URL.revokeObjectURL(url);
       }
 
+      // Merges a backup into the current data. It never removes or blanks
+      // anything that isn't in the file. It used to REPLACE logs/expenses
+      // wholesale (losing every entry made after the backup) and to push the
+      // file's legacy hourlyRate into the active project's rate.
+      //  - A record is matched by syncId, else by local id. A record only in
+      //    the file is added; one on both sides takes the file's copy only
+      //    if that copy is newer (updatedAt); otherwise the local one stays.
+      //  - A record deleted on this device after the backup's copy was made
+      //    stays deleted (same rule as the sync tombstones).
+      //  - The running shift is restored only if none is running here.
+      //    Business name/signature are filled only if empty here. The
+      //    invoice counter takes the higher value. Sync conflicts are merged.
+      //  - Format 1.0 records without a projectId go to the active project.
+      //  - Restored records are queued for sync unchanged (their own
+      //    updatedAt), so the server's last-write-wins decides, exactly as
+      //    for an edit that was made offline.
+      function applyBackupData(data) {
+        if (!data || typeof data !== "object") {
+          throw new Error("not a backup object");
+        }
+        const hasArrays = ["logs", "expenses", "invoices", "projects"].some(
+          (k) => Array.isArray(data[k]),
+        );
+        if (!hasArrays) throw new Error("no logs, expenses, invoices or projects in file");
+
+        const summary = { added: 0, updated: 0, keptLocal: 0, skippedDeleted: 0, unknownProject: 0, invalid: 0, perTable: {} };
+        // Everything that can throw on bad data runs BEFORE anything is
+        // changed, so a broken file can't leave a half-applied restore.
+        const safeLogs = Array.isArray(data.logs)
+          ? data.logs
+              .map((l) => {
+                if (!l || typeof l !== "object") return null;
+                try {
+                  const n = normalizeLogs([l])[0];
+                  return isNaN(new Date(n.startTimeISO).getTime()) ? null : n;
+                } catch (e) {
+                  return null;
+                }
+              })
+              .filter((l) => l || (summary.invalid++, false))
+          : null;
+        const tombstoneFor = (syncId) =>
+          syncId
+            ? (pendingDeletions || []).find(
+                (p) => p.record && p.record.syncId === syncId,
+              )
+            : null;
+        const usedIds = new Set(
+          [...projects, ...logs, ...expenses, ...invoices].map((r) => String(r.id)),
+        );
+        let idSeq = 0;
+        const freshNumericId = () => {
+          let id;
+          do { id = Date.now() + ++idSeq; } while (usedIds.has(String(id)));
+          usedIds.add(String(id));
+          return id;
+        };
+        const queue = (table, rec) => {
+          if (!rec.syncId || !rec.updatedAt) stampAndSync(table, rec);
+          else if (typeof enqueueSyncOp === "function") {
+            enqueueAndScheduleSync(syncTableNameFor(table), rec);
+          }
+        };
+
+        const mergeArray = (table, list, incoming) => {
+          const counts = { added: 0, updated: 0 };
+          for (const raw of incoming) {
+            if (!raw || typeof raw !== "object" || raw.deletedAt) continue;
+            const rec = JSON.parse(JSON.stringify(raw));
+            const idx = list.findIndex((r) =>
+              rec.syncId ? r.syncId === rec.syncId : String(r.id) === String(rec.id),
+            );
+            if (idx !== -1) {
+              if ((Number(rec.updatedAt) || 0) > (Number(list[idx].updatedAt) || 0)) {
+                rec.id = list[idx].id; // keep the local id other code refers to
+                list[idx] = rec;
+                queue(table, rec);
+                counts.updated++;
+              } else {
+                summary.keptLocal++;
+              }
+              continue;
+            }
+            const tomb = tombstoneFor(rec.syncId);
+            if (tomb && (Number(tomb.deletedAt) || 0) >= (Number(rec.updatedAt) || 0)) {
+              summary.skippedDeleted++;
+              continue;
+            }
+            if (rec.id === undefined || usedIds.has(String(rec.id))) {
+              rec.id = table === "projects" ? generateId() : freshNumericId();
+            }
+            usedIds.add(String(rec.id));
+            list.push(rec);
+            queue(table, rec);
+            counts.added++;
+          }
+          summary.added += counts.added;
+          summary.updated += counts.updated;
+          summary.perTable[table] = counts;
+        };
+
+        if (Array.isArray(data.projects)) mergeArray("projects", projects, data.projects);
+        if (!activeProjectId || !projects.some((p) => p.id === activeProjectId)) {
+          const fromFile = data.activeProjectId && projects.find((p) => p.id === data.activeProjectId);
+          activeProjectId = fromFile ? fromFile.id : projects[0] ? projects[0].id : null;
+        }
+
+        const tagProject = (arr) =>
+          (arr || []).map((r) =>
+            r && typeof r === "object" && !r.projectId && activeProjectId
+              ? { ...r, projectId: activeProjectId }
+              : r,
+          );
+        if (safeLogs) mergeArray("logs", logs, tagProject(safeLogs));
+        if (Array.isArray(data.expenses)) mergeArray("expenses", expenses, tagProject(data.expenses));
+        if (Array.isArray(data.invoices)) mergeArray("invoices", invoices, tagProject(data.invoices));
+        // Newest first, the order the tables expect.
+        const startMs = (l) => new Date(l.startTimeISO || l.date || 0).getTime() || 0;
+        logs.sort((a, b) => startMs(b) - startMs(a));
+        invoices.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+
+        const knownProjects = new Set(projects.map((p) => p.id));
+        summary.unknownProject = [...logs, ...expenses, ...invoices].filter(
+          (r) => r.projectId && !knownProjects.has(r.projectId),
+        ).length;
+
+        if (!currentShift && data.currentShift && data.currentShift.startTime) {
+          const alreadyLogged =
+            data.currentShift.syncId &&
+            logs.some((l) => l.syncId === data.currentShift.syncId);
+          if (!alreadyLogged) {
+            currentShift = normalizeShift({
+              ...data.currentShift,
+              projectId: data.currentShift.projectId || activeProjectId,
+            });
+            if (currentShift) {
+              queue("logs", currentShift);
+              summary.restoredShift = true;
+            }
+          }
+        }
+
+        const fileNext = parseInt(data.nextInvoiceNumber, 10);
+        if (!isNaN(fileNext) && fileNext > nextInvoiceNumber) nextInvoiceNumber = fileNext;
+
+        let settingsChanged = false;
+        if (!businessName && data.businessName) { businessName = data.businessName; settingsChanged = true; }
+        if (!signatureImage && data.signatureImage) { signatureImage = data.signatureImage; settingsChanged = true; }
+        if (settingsChanged) stampAndSyncSettings();
+
+        if (Array.isArray(data.syncConflicts)) {
+          for (const c of data.syncConflicts) {
+            if (!c || !c.table) continue;
+            const dup = syncConflicts.some(
+              (x) => x.table === c.table && String(x.id) === String(c.id) && (x.kind || "") === (c.kind || ""),
+            );
+            if (!dup) syncConflicts.push(c);
+          }
+        }
+
+        persistState();
+        return summary;
+      }
+
       function importData(event) {
         const file = event.target.files[0];
         if (!file) return;
 
         const reader = new FileReader();
         reader.onload = function (e) {
+          let summary;
           try {
-            const data = JSON.parse(e.target.result);
-
-            if (data.logs && Array.isArray(data.logs)) logs = data.logs;
-            consolidateDailyLogs();
-            if (data.expenses && Array.isArray(data.expenses))
-              expenses = data.expenses;
-            if (data.hourlyRate) {
-              hourlyRate = parseFloat(data.hourlyRate) || 20.0;
-              document.getElementById("hourlyRate").value = hourlyRate;
-            }
-            if (data.currentShift !== undefined) {
-              if (data.currentShift && data.currentShift.startTime) {
-                currentShift = {
-                  ...data.currentShift,
-                  startTime: getMsTimestamp(data.currentShift.startTime),
-                  breakStart: data.currentShift.breakStart
-                    ? getMsTimestamp(data.currentShift.breakStart)
-                    : null,
-                  totalBreakMs: Number(data.currentShift.totalBreakMs) || 0,
-                };
-              } else {
-                currentShift = null;
-              }
-            }
-
-            saveRate();
-            saveShift();
-            saveLogs();
-            saveExpenses();
-            renderUI();
-
-            alert("WorkLog Pro data restored successfully!");
+            summary = applyBackupData(JSON.parse(e.target.result));
           } catch (err) {
-            alert("Invalid backup file structure. Restoration failed.");
+            console.error("WorkLog Pro: restore failed:", err);
+            alert("Invalid backup file structure. Restoration failed. Nothing was changed.");
+            return;
+          } finally {
+            event.target.value = ""; // allow picking the same file again
           }
+          if (typeof initProjectFlow === "function" && !activeProjectId) initProjectFlow();
+          renderUI();
+          const t = summary.perTable;
+          const line = (name, k) =>
+            t[k] ? `${name}: ${t[k].added} added, ${t[k].updated} updated\n` : "";
+          alert(
+            "WorkLog Pro data restored.\n\n" +
+              line("Projects", "projects") +
+              line("Time entries", "logs") +
+              line("Expenses", "expenses") +
+              line("Invoices", "invoices") +
+              (summary.restoredShift ? "The running shift was restored.\n" : "") +
+              (summary.keptLocal ? `${summary.keptLocal} record(s) were newer on this device and were kept.\n` : "") +
+              (summary.skippedDeleted ? `${summary.skippedDeleted} record(s) you deleted on this device stayed deleted.\n` : "") +
+              (summary.invalid ? `${summary.invalid} time entr${summary.invalid === 1 ? "y" : "ies"} with an unreadable date were skipped.
+` : "") +
+              (summary.unknownProject ? `${summary.unknownProject} record(s) belong to a project that isn't on this device.\n` : "") +
+              "\nNothing on this device was removed.",
+          );
         };
         reader.readAsText(file);
       }
@@ -79,6 +257,7 @@
       // All state lives in one versioned localStorage envelope (STORAGE_KEY) instead of
       // four independent keys, so future changes to the stored shape can be migrated in
       // one place (see loadStoredData) instead of silently corrupting old users' data.
+      let persistErrorAlerted = false;
       function persistState() {
         try {
           localStorage.setItem(
@@ -101,7 +280,35 @@
               syncConflicts,
             }),
           );
-        } catch (e) {}
+          persistErrorAlerted = false;
+          return true;
+        } catch (e) {
+          // Used to be swallowed silently, so a full localStorage (usually
+          // from large receipt attachments) lost every later change with no
+          // sign anything was wrong. Now it's always logged and the user is
+          // told once. The alert re-arms only after a save succeeds, so a
+          // failure on every keystroke can't pop a dialog each time.
+          console.error(
+            "[storage] Saving failed. Your latest changes are NOT stored on this device:",
+            e,
+          );
+          if (!persistErrorAlerted) {
+            persistErrorAlerted = true;
+            const full =
+              e &&
+              (e.name === "QuotaExceededError" ||
+                e.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+                e.code === 22);
+            try {
+              alert(
+                full
+                  ? "Your device storage for WorkLog Pro is full, so your latest changes could NOT be saved.\n\nExport a backup now (Backup/Restore), then remove large receipt attachments to free space."
+                  : `Your latest changes could NOT be saved on this device (${(e && e.message) || e}).\n\nExport a backup now (Backup/Restore) so nothing is lost.`,
+              );
+            } catch (alertErr) {}
+          }
+          return false;
+        }
       }
 
       // Maps a wt_state array name to the Supabase table it syncs to —
@@ -122,9 +329,12 @@
       // silently missing updatedAt for reasons that surface weeks later.
       //
       // Does NOT call persistState() — callers still do that themselves
-      // exactly as before. This only stamps the timestamp and enqueues the
-      // local (IndexedDB) sync-queue write; the actual network push happens
-      // later, in core/sync.js's pushPendingOps().
+      // exactly as before. This stamps the timestamp, enqueues the local
+      // (IndexedDB) sync-queue write, and — once that write has landed —
+      // asks core/sync.js's scheduleSync() for a debounced push, so the
+      // edit reaches the server (and other devices, via realtime) within
+      // about half a second. Signed out / offline, that call is a no-op
+      // and the op just stays queued, exactly like before.
       //
       // record.syncId is assigned here the first time a record is stamped
       // (i.e. at creation) and left untouched on every later edit — see
@@ -134,8 +344,20 @@
         if (!record.syncId) record.syncId = generateUUID();
         record.updatedAt = getMsTimestamp();
         if (typeof enqueueSyncOp === "function") {
-          enqueueSyncOp(syncTableNameFor(table), record);
+          enqueueAndScheduleSync(syncTableNameFor(table), record);
         }
+      }
+
+      // Chained (not fire-and-forget + a parallel timer) so the push
+      // never runs before the op it's meant to carry is in the queue.
+      function enqueueAndScheduleSync(table, record) {
+        enqueueSyncOp(table, record)
+          .then(() => {
+            if (typeof scheduleSync === "function") scheduleSync();
+          })
+          .catch((err) =>
+            console.error("WorkLog Pro: failed to queue a sync op:", err),
+          );
       }
 
       // Sibling to stampAndSync() for businessName/signatureImage — the
@@ -150,7 +372,7 @@
       function stampAndSyncSettings() {
         userSettingsUpdatedAt = getMsTimestamp();
         if (typeof enqueueSyncOp === "function") {
-          enqueueSyncOp("user_settings", {
+          enqueueAndScheduleSync("user_settings", {
             // Sentinel syncId used only for local queue coalescing — the
             // server row is a singleton keyed by auth.uid(), and
             // upsert_user_settings takes no p_id param at all.

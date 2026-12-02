@@ -16,7 +16,14 @@
 // have kept serving the pre-redesign index.html to already-installed
 // PWAs indefinitely, exactly the failure mode the v1->v2/v2->v3 bumps
 // above were already guarding against.
-const CACHE_NAME = "worklogpro-shell-v4";
+//
+// v5: realtime/instant-push sync touched core/sync.js, storage.js,
+// auth.js, shift-tracking.js and index.html. Also adds the three sync
+// files to SHELL_ASSETS — they were missing, so an installed PWA ran a
+// MIX of cache-first (stale) core files and network-fresh sync files, and
+// an offline launch couldn't load sync.js at all (ui.js then threw on
+// isSupabaseConfigured). Every core file now updates together, on bump.
+const CACHE_NAME = "worklogpro-shell-v9";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
@@ -27,6 +34,9 @@ const SHELL_ASSETS = [
   "mobile-nav.js",
   "./core/state.js",
   "./core/storage.js",
+  "./core/sync-queue.js",
+  "./core/sync.js",
+  "./core/auth.js",
   "./core/i18n.js",
   "./core/projects.js",
   "./core/shift-tracking.js",

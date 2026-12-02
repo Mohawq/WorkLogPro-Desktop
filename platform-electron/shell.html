@@ -159,6 +159,18 @@
             />
           </label>
 
+          <!-- Sync status — core/auth.js's renderSyncStatus(). Hidden
+               until the session check resolves / when Supabase isn't
+               configured. -->
+          <div
+            data-sync-status
+            class="hidden flex items-center gap-2 bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap"
+            aria-live="polite"
+          >
+            <span data-sync-dot class="inline-block w-2 h-2 rounded-full shrink-0 bg-slate-400"></span>
+            <span data-sync-text></span>
+          </div>
+
           <div
             class="flex items-center gap-4 bg-slate-800/80 px-4 py-2 rounded-xl border border-slate-700 ml-2"
           >
@@ -594,6 +606,13 @@
               Signed in as
               <span id="authUserEmail" class="font-medium"></span>
             </p>
+            <div
+              data-sync-status
+              class="hidden flex items-center gap-1.5 text-xs font-medium text-slate-600"
+            >
+              <span data-sync-dot class="inline-block w-2 h-2 rounded-full shrink-0 bg-slate-400"></span>
+              <span data-sync-text></span>
+            </div>
             <p id="authLastSyncedText" class="text-xs text-slate-400">
               Not synced yet
             </p>

@@ -37,7 +37,7 @@
 
       // Sync state (schema v4 — see core/sync.js / core/sync-queue.js)
       let pendingDeletions = []; // { table, id, deletedAt, synced } — local bookkeeping only, see storage.js
-      let syncCursor = null; // ms timestamp of the last successful pullChanges()
+      let syncCursor = null; // ms pull cursor: max server_updated_at (or, before migration 005, updated_at) seen — see core/sync.js's fetchChangedRows()
       // businessName/signatureImage sync to the single-row user_settings
       // table (see migrations/002_worklogpro_sync_rpc.sql's
       // upsert_user_settings) but, unlike every array-based record, don't
