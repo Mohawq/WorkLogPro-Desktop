@@ -283,6 +283,12 @@ function applyShiftRow(row) {
     // confirmed above).
     if (logIdx !== -1) logs.splice(logIdx, 1);
     currentShift = incoming;
+    // A shift this device had listed as "discarded" is running again
+    // (another device chose "Keep this one instead") — its conflict entry
+    // no longer describes reality. Caller persists.
+    syncConflicts = syncConflicts.filter(
+      (c) => !(c.table === "shifts" && c.id === row.id),
+    );
     // Land the app in the shift's project, not just adopt the shift data —
     // an active shift pulled from another device (or adopted after a push
     // conflict via pushOneOp()'s "adopted-server" path) should open
@@ -593,12 +599,23 @@ function markPendingDeletionSynced(serverTable, localId) {
   });
 }
 
+// pendingDeletions doubles as the local tombstone list isLocallyDeleted()
+// checks. Bounded here: once a deletion has synced AND is older than the
+// server's 7-day pg_cron hard-delete window (+1 day margin), the server
+// row is gone, so no stale copy of it can ever arrive again — the entry
+// has nothing left to guard. Unsynced entries are kept regardless of age:
+// they ARE the deletion (reconcileLocalWithServer() re-pushes from their
+// snapshot), not just a guard, and dropping one would let the deleted
+// record come back from the server on the next pull.
+const TOMBSTONE_RETENTION_MS = 8 * 24 * 60 * 60 * 1000;
+
 function prunePendingDeletions() {
-  const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
   const now = getMsTimestamp();
+  const before = pendingDeletions.length;
   pendingDeletions = pendingDeletions.filter(
-    (pd) => !(pd.synced && now - pd.deletedAt > THIRTY_DAYS_MS),
+    (pd) => !(pd.synced && now - pd.deletedAt > TOMBSTONE_RETENTION_MS),
   );
+  return pendingDeletions.length !== before;
 }
 
 // A2 (invoice numbering reconciliation): a locally-numbered, not-yet-sent
@@ -978,6 +995,97 @@ async function verifyShiftConflicts(client) {
   return changed;
 }
 
+// "Keep this one instead" (Sync Conflicts list): the user says the
+// DISCARDED shift was the real one. Only offered while the kept shift is
+// still the running currentShift — once it's been clocked out into a
+// log, restoring the other one as a running shift would double-count
+// hours, so the UI tells the user to add it as a manual entry instead.
+function canKeepConflictShiftInstead(conflict) {
+  return !!(
+    conflict &&
+    conflict.table === "shifts" &&
+    conflict.verified &&
+    currentShift &&
+    currentShift.syncId === conflict.keptSyncId
+  );
+}
+
+// Swaps the two: the conflict's shift becomes currentShift again
+// (un-deleted server-side — a normal stampAndSync() upsert with no
+// deletedAt, newer than the soft-delete, so LWW lets it through, and it
+// re-inserts the row even if pg_cron already hard-deleted it, since the
+// full shift data lives in the conflict entry), and the current shift is
+// soft-deleted in its place — but recorded as a verified conflict entry
+// itself, so the swap is reversible and nothing is lost either way.
+// Returns false if the swap isn't allowed (see above).
+function keepConflictShiftInstead(conflictId) {
+  const conflict = syncConflicts.find(
+    (c) => c.table === "shifts" && c.id === conflictId,
+  );
+  if (!canKeepConflictShiftInstead(conflict)) return false;
+
+  const now = getMsTimestamp();
+  const winner = { ...currentShift };
+
+  // 1. Soft-delete the current winner (Rule 9 pattern) and keep its data.
+  const winnerTombstone = {
+    id: winner.syncId,
+    syncId: winner.syncId,
+    projectId: winner.projectId,
+    startTime: winner.startTime,
+    breakStart: winner.breakStart || null,
+    totalBreakMs: Number(winner.totalBreakMs) || 0,
+    notes: winner.notes || "",
+    deletedAt: now,
+  };
+  stampAndSync("logs", winnerTombstone);
+  pendingDeletions.push({
+    table: "logs",
+    id: winner.syncId,
+    deletedAt: now,
+    synced: false,
+    record: { ...winnerTombstone },
+  });
+
+  // 2. Restore the conflict's shift as the running shift.
+  const s = conflict.shift || {};
+  pendingDeletions = pendingDeletions.filter(
+    (pd) => !(pd.table === "logs" && pd.record && pd.record.syncId === conflict.id),
+  );
+  currentShift = {
+    syncId: conflict.id,
+    projectId: s.projectId || winner.projectId,
+    startTime: s.startTime,
+    breakStart: s.breakStart || null,
+    totalBreakMs: Number(s.totalBreakMs) || 0,
+    notes: s.notes || "",
+  };
+  stampAndSync("logs", currentShift);
+  if (currentShift.projectId) activeProjectId = currentShift.projectId;
+
+  // 3. Swap the conflict entries: drop this one, record the old winner.
+  syncConflicts = syncConflicts.filter(
+    (c) => !(c.table === "shifts" && c.id === conflict.id),
+  );
+  syncConflicts.push({
+    table: "shifts",
+    id: winner.syncId,
+    detectedAt: now,
+    verified: true,
+    keptSyncId: conflict.id,
+    shift: {
+      projectId: winner.projectId || null,
+      startTime: winner.startTime,
+      breakStart: winner.breakStart || null,
+      totalBreakMs: Number(winner.totalBreakMs) || 0,
+      notes: winner.notes || "",
+    },
+  });
+
+  persistState();
+  return true;
+}
+
 // ---------------------------------------------------------------------
 // Sign-in reconciliation (B1)
 // ---------------------------------------------------------------------
@@ -1147,6 +1255,7 @@ async function runSyncCycleOnce() {
     const pulled = await pullChanges();
     const client = initSupabaseClient();
     const resolved = client ? await verifyShiftConflicts(client) : false;
+    if (prunePendingDeletions()) persistState();
     if (pushResult.changed || pulled || resolved) {
       closePickerIfShiftAdopted(prevShiftSyncId);
       if (typeof renderUI === "function") renderUI();

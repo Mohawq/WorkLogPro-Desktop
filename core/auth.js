@@ -203,8 +203,61 @@ function renderSyncStatus() {
   renderLastSyncedText();
 }
 
-function dismissSyncConflict(table, id) {
-  clearSyncConflict(table, id);
+function describeConflictShift(conflict) {
+  const s = (conflict && conflict.shift) || {};
+  const started = Number.isFinite(Number(s.startTime))
+    ? new Date(Number(s.startTime)).toLocaleString([], {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : "Unknown time";
+  const project = projects.find((p) => p.id === s.projectId);
+  const breakMins = Math.round((Number(s.totalBreakMs) || 0) / 60000);
+  return {
+    started,
+    project: project ? project.name : "Unknown project",
+    breakText: s.breakStart
+      ? `${breakMins} min (was on break)`
+      : `${breakMins} min`,
+  };
+}
+
+function handleKeepConflictShift(id) {
+  const conflict = (syncConflicts || []).find(
+    (c) => c.table === "shifts" && c.id === id,
+  );
+  if (!conflict || !currentShift) return;
+  const loser = describeConflictShift(conflict);
+  const current = describeConflictShift({ shift: currentShift });
+  const ok = confirm(
+    `Switch the running shift?\n\n` +
+      `Keep: started ${loser.started} (${loser.project}, break ${loser.breakText})\n` +
+      `Set aside: the current shift started ${current.started} (${current.project}, break ${current.breakText})\n\n` +
+      `The current shift will be listed here instead, so you can switch back.`,
+  );
+  if (!ok) return;
+  if (!keepConflictShiftInstead(id)) {
+    alert("That shift can't be restored any more — the kept shift has already been clocked out.");
+  }
+  renderUI();
+}
+
+// The conflict entry is the only remaining copy of a set-aside shift
+// (its server row is soft-deleted, and pg_cron hard-deletes it after 7
+// days) — so dismissing really is final. Say so before doing it.
+function handleDismissShiftConflict(id) {
+  const conflict = (syncConflicts || []).find(
+    (c) => c.table === "shifts" && c.id === id,
+  );
+  if (!conflict) return;
+  const d = describeConflictShift(conflict);
+  const ok = confirm(
+    `Discard this shift for good?\n\n` +
+      `Started ${d.started} (${d.project}, break ${d.breakText}).\n\n` +
+      `Its hours will not be counted. It will be permanently removed from the server within 7 days and can't be recovered after that. If it was real time worked, add it as a manual entry first.`,
+  );
+  if (!ok) return;
+  clearSyncConflict("shifts", id);
 }
 
 function renderAuthSettings() {
@@ -264,22 +317,28 @@ function renderSyncConflicts() {
       </li>`;
   });
   const shiftItems = shiftConflicts.map((c) => {
-    const s = c.shift || {};
-    const started = Number.isFinite(Number(s.startTime))
-      ? new Date(Number(s.startTime)).toLocaleString([], {
-          dateStyle: "medium",
-          timeStyle: "short",
-        })
-      : "an unknown time";
-    const project = projects.find((p) => p.id === s.projectId);
-    const projectText = project ? ` (${escapeHtml(project.name)})` : "";
-    const breakMins = Math.round((Number(s.totalBreakMs) || 0) / 60000);
-    const breakText = breakMins > 0 ? `, ${breakMins} min break` : "";
+    const d = describeConflictShift(c);
+    const id = escapeHtml(String(c.id));
+    const canKeep =
+      typeof canKeepConflictShiftInstead === "function" &&
+      canKeepConflictShiftInstead(c);
+    const keepControl = canKeep
+      ? `<button type="button" onclick="handleKeepConflictShift('${id}')" class="min-h-[44px] px-3 py-2 bg-primary hover:bg-primary/90 text-white font-semibold rounded-xl transition">Keep this one instead</button>`
+      : `<span class="block text-slate-500">The kept shift has already been clocked out — if this one was real time worked, add it as a manual entry.</span>`;
     return `<li class="flex items-start gap-1.5">
         <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5 shrink-0"></i>
-        <span class="flex-1">Two devices were clocked in at the same time. The most recently updated shift was kept; a second one started ${escapeHtml(started)}${projectText}${breakText} was discarded. If it was real time worked, add it back with a manual entry.
-          <button type="button" onclick="dismissSyncConflict('shifts', '${escapeHtml(String(c.id))}')" class="min-h-[44px] px-3 font-semibold text-primary underline">Dismiss</button>
-        </span>
+        <div class="flex-1 space-y-1.5">
+          <p>Two devices were clocked in at the same time. The most recently updated shift was kept; this one was set aside:</p>
+          <dl class="grid grid-cols-[auto_1fr] gap-x-2 text-slate-700">
+            <dt class="text-slate-500">Started</dt><dd class="font-medium">${escapeHtml(d.started)}</dd>
+            <dt class="text-slate-500">Project</dt><dd class="font-medium">${escapeHtml(d.project)}</dd>
+            <dt class="text-slate-500">Break</dt><dd class="font-medium">${escapeHtml(d.breakText)}</dd>
+          </dl>
+          <div class="flex flex-wrap items-center gap-2">
+            ${keepControl}
+            <button type="button" onclick="handleDismissShiftConflict('${id}')" class="min-h-[44px] px-3 py-2 font-semibold text-destructive underline">Dismiss</button>
+          </div>
+        </div>
       </li>`;
   });
   list.innerHTML = [...invoiceItems, ...shiftItems].join("");
