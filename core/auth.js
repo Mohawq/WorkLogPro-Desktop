@@ -76,6 +76,7 @@ function onAuthStateChange(callback) {
 async function signOut() {
   const client = initSupabaseClient();
   if (!client) return;
+  if (typeof stopRealtime === "function") stopRealtime();
   const { error } = await client.auth.signOut();
   if (error) throw error;
   // Ops queued under this account must not silently push under whatever
@@ -97,6 +98,10 @@ async function signOut() {
 // ---------------------------------------------------------------------
 
 let _lastKnownSession = null;
+// False until initAuthUI() has checked for a restored session — keeps the
+// status indicator from flashing "Signed out" at launch for a user who is
+// actually signed in.
+let _authStateResolved = false;
 
 // Called once from ui.js's DOMContentLoaded bootstrap, after
 // loadStoredData()/initProjectFlow(). Fire-and-forget from the caller's
@@ -104,6 +109,7 @@ let _lastKnownSession = null;
 async function initAuthUI() {
   if (!isSupabaseConfigured()) return;
   _lastKnownSession = await getSession();
+  _authStateResolved = true;
   renderAuthSettings();
   if (_lastKnownSession) {
     // An existing session restored at app launch — this is the actual
@@ -113,13 +119,20 @@ async function initAuthUI() {
     // already valid when the page loaded, so this call has to be here
     // too, not just in the callback.
     await reconcileLocalWithServer();
-    runSyncCycle();
+    // Realtime starts after reconciliation + the first cycle, so the
+    // first events it delivers land on an already-caught-up local state.
+    // runSyncCycle() never rejects and is bounded (SYNC_CYCLE_TIMEOUT_MS).
+    runSyncCycle().then(() => startRealtime());
   }
 
   onAuthStateChange(async (session, event) => {
     _lastKnownSession = session;
+    _authStateResolved = true;
     renderAuthSettings();
-    if (!session) return;
+    if (!session) {
+      stopRealtime();
+      return;
+    }
 
     if (event === "SIGNED_IN") {
       // Reconciliation is a one-time pass per sign-in, not something to
@@ -127,8 +140,71 @@ async function initAuthUI() {
       // already-active session and shouldn't re-run this).
       await reconcileLocalWithServer();
     }
-    runSyncCycle();
+    // startRealtime() is a no-op if the channel is already live for this
+    // user; on TOKEN_REFRESHED supabase-js re-auths the socket itself.
+    runSyncCycle().then(() => startRealtime());
   });
+}
+
+// Status dot + label, rendered into every element marked
+// data-sync-status in either shell (header pill + Cloud Sync block).
+// Elements with data-sync-short get the compact label (the header has
+// little room on a phone); the full wording is always in the tooltip.
+function computeSyncStatus() {
+  if (!_lastKnownSession) {
+    return {
+      label: "Signed out",
+      short: "Signed out",
+      detail: "Not signed in — data is saved on this device only.",
+      dot: "bg-slate-400",
+    };
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return {
+      label: "Offline — changes saved locally",
+      short: "Offline",
+      detail: "Offline — changes are saved locally and will sync when you're back online.",
+      dot: "bg-amber-500",
+    };
+  }
+  const activity = typeof getSyncActivity === "function" ? getSyncActivity() : "idle";
+  if (activity === "syncing") {
+    return { label: "Syncing…", short: "Syncing…", detail: "Syncing…", dot: "bg-secondary animate-pulse" };
+  }
+  if (activity === "error") {
+    return {
+      label: "Sync issue — retrying",
+      short: "Retrying",
+      detail: "The last sync attempt failed — changes are saved locally and will retry automatically.",
+      dot: "bg-destructive",
+    };
+  }
+  if (activity === "ok") {
+    return { label: "Synced", short: "Synced", detail: "All changes synced.", dot: "bg-accent" };
+  }
+  return { label: "Connecting…", short: "Connecting…", detail: "Waiting for the first sync.", dot: "bg-slate-400" };
+}
+
+function renderSyncStatus() {
+  const containers = document.querySelectorAll("[data-sync-status]");
+  if (containers.length === 0) return;
+  const configured = typeof isSupabaseConfigured === "function" && isSupabaseConfigured();
+  const status = configured && _authStateResolved ? computeSyncStatus() : null;
+
+  containers.forEach((el) => {
+    el.classList.toggle("hidden", !status);
+    if (!status) return;
+    el.title = status.detail;
+    const dot = el.querySelector("[data-sync-dot]");
+    const text = el.querySelector("[data-sync-text]");
+    if (dot) dot.className = `inline-block w-2 h-2 rounded-full shrink-0 ${status.dot}`;
+    if (text) text.textContent = el.hasAttribute("data-sync-short") ? status.short : status.label;
+  });
+  renderLastSyncedText();
+}
+
+function dismissSyncConflict(table, id) {
+  clearSyncConflict(table, id);
 }
 
 function renderAuthSettings() {
@@ -146,7 +222,7 @@ function renderAuthSettings() {
       emailEl.textContent = _lastKnownSession.user.email || "Signed in";
     }
   }
-  renderLastSyncedText();
+  renderSyncStatus();
   renderSyncConflicts();
 }
 
@@ -163,32 +239,62 @@ function renderSyncConflicts() {
   const invoiceConflicts = (syncConflicts || []).filter(
     (c) => c.table === "invoices",
   );
-  if (invoiceConflicts.length === 0) {
+  // Double clock-in conflicts (see core/sync.js's
+  // recordActiveShiftConflict()/verifyShiftConflicts()) — only once
+  // verified, i.e. confirmed to be a real second running shift rather
+  // than an out-of-order delivery.
+  const shiftConflicts = (syncConflicts || []).filter(
+    (c) => c.table === "shifts" && c.verified,
+  );
+  if (invoiceConflicts.length === 0 && shiftConflicts.length === 0) {
     section.classList.add("hidden");
     list.innerHTML = "";
     return;
   }
 
   section.classList.remove("hidden");
-  list.innerHTML = invoiceConflicts
-    .map((c) => {
-      const inv = invoices.find((i) => i.id === c.id);
-      const label = inv
-        ? `Invoice #${escapeHtml(String(inv.invoiceNumber))} — ${escapeHtml(inv.dateIssued || "")}`
-        : `An invoice (no longer in your local history)`;
-      return `<li class="flex items-start gap-1.5">
+  const invoiceItems = invoiceConflicts.map((c) => {
+    const inv = invoices.find((i) => i.id === c.id);
+    const label = inv
+      ? `Invoice #${escapeHtml(String(inv.invoiceNumber))} — ${escapeHtml(inv.dateIssued || "")}`
+      : `An invoice (no longer in your local history)`;
+    return `<li class="flex items-start gap-1.5">
         <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5 shrink-0"></i>
         <span>${label}: number conflicts with an invoice from another device. Open it, change the number, and re-export if needed.</span>
       </li>`;
-    })
-    .join("");
+  });
+  const shiftItems = shiftConflicts.map((c) => {
+    const s = c.shift || {};
+    const started = Number.isFinite(Number(s.startTime))
+      ? new Date(Number(s.startTime)).toLocaleString([], {
+          dateStyle: "medium",
+          timeStyle: "short",
+        })
+      : "an unknown time";
+    const project = projects.find((p) => p.id === s.projectId);
+    const projectText = project ? ` (${escapeHtml(project.name)})` : "";
+    const breakMins = Math.round((Number(s.totalBreakMs) || 0) / 60000);
+    const breakText = breakMins > 0 ? `, ${breakMins} min break` : "";
+    return `<li class="flex items-start gap-1.5">
+        <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5 shrink-0"></i>
+        <span class="flex-1">Two devices were clocked in at the same time. The most recently updated shift was kept; a second one started ${escapeHtml(started)}${projectText}${breakText} was discarded. If it was real time worked, add it back with a manual entry.
+          <button type="button" onclick="dismissSyncConflict('shifts', '${escapeHtml(String(c.id))}')" class="min-h-[44px] px-3 font-semibold text-primary underline">Dismiss</button>
+        </span>
+      </li>`;
+  });
+  list.innerHTML = [...invoiceItems, ...shiftItems].join("");
 }
 
 function renderLastSyncedText() {
   const el = document.getElementById("authLastSyncedText");
   if (!el) return;
-  el.textContent = syncCursor
-    ? `Last synced ${new Date(syncCursor).toLocaleString()}`
+  // Prefer the time of the last successful cycle this session — syncCursor
+  // is a row timestamp (server- or client-supplied, see core/sync.js's
+  // fetchChangedRows()), only an approximation of "last synced".
+  const lastOk =
+    (typeof getLastSyncOkAt === "function" && getLastSyncOkAt()) || syncCursor;
+  el.textContent = lastOk
+    ? `Last synced ${new Date(lastOk).toLocaleString()}`
     : "Not synced yet";
 }
 

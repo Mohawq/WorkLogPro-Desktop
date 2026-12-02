@@ -19,3 +19,13 @@ graphify-out/
 
 #.vs 
 .vs/
+# Secrets / local env — never commit
+.env
+.env.*
+
+# WorkLog Pro data backups (exportData() downloads) — contain real
+# shift/expense/invoice data
+WorkLogPro_Backup_*.json
+
+# Claude Code local tool settings (per-machine, not app code)
+.claude/

@@ -122,9 +122,12 @@
       // silently missing updatedAt for reasons that surface weeks later.
       //
       // Does NOT call persistState() — callers still do that themselves
-      // exactly as before. This only stamps the timestamp and enqueues the
-      // local (IndexedDB) sync-queue write; the actual network push happens
-      // later, in core/sync.js's pushPendingOps().
+      // exactly as before. This stamps the timestamp, enqueues the local
+      // (IndexedDB) sync-queue write, and — once that write has landed —
+      // asks core/sync.js's scheduleSync() for a debounced push, so the
+      // edit reaches the server (and other devices, via realtime) within
+      // about half a second. Signed out / offline, that call is a no-op
+      // and the op just stays queued, exactly like before.
       //
       // record.syncId is assigned here the first time a record is stamped
       // (i.e. at creation) and left untouched on every later edit — see
@@ -134,8 +137,20 @@
         if (!record.syncId) record.syncId = generateUUID();
         record.updatedAt = getMsTimestamp();
         if (typeof enqueueSyncOp === "function") {
-          enqueueSyncOp(syncTableNameFor(table), record);
+          enqueueAndScheduleSync(syncTableNameFor(table), record);
         }
+      }
+
+      // Chained (not fire-and-forget + a parallel timer) so the push
+      // never runs before the op it's meant to carry is in the queue.
+      function enqueueAndScheduleSync(table, record) {
+        enqueueSyncOp(table, record)
+          .then(() => {
+            if (typeof scheduleSync === "function") scheduleSync();
+          })
+          .catch((err) =>
+            console.error("WorkLog Pro: failed to queue a sync op:", err),
+          );
       }
 
       // Sibling to stampAndSync() for businessName/signatureImage — the
@@ -150,7 +165,7 @@
       function stampAndSyncSettings() {
         userSettingsUpdatedAt = getMsTimestamp();
         if (typeof enqueueSyncOp === "function") {
-          enqueueSyncOp("user_settings", {
+          enqueueAndScheduleSync("user_settings", {
             // Sentinel syncId used only for local queue coalescing — the
             // server row is a singleton keyed by auth.uid(), and
             // upsert_user_settings takes no p_id param at all.

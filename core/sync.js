@@ -118,15 +118,19 @@ function projectToParams(record) {
   };
 }
 
+// Every apply*Row() below returns true when it actually changed local
+// state, false when the row was a no-op (LWW-stale, already gone, an echo
+// of this device's own push) — lets realtime/pull callers skip a
+// persistState()/renderUI() for the common echo case.
 function applyProjectRow(row) {
   const rowUpdated = getMsTimestamp(row.updated_at);
   const idx = projects.findIndex((p) => p.syncId === row.id);
 
   if (row.deleted_at) {
     if (idx !== -1) projects.splice(idx, 1);
-    return;
+    return idx !== -1;
   }
-  if (idx !== -1 && rowUpdated <= (projects[idx].updatedAt || 0)) return;
+  if (idx !== -1 && rowUpdated <= (projects[idx].updatedAt || 0)) return false;
 
   const merged = {
     id: idx !== -1 ? projects[idx].id : generateId(),
@@ -140,6 +144,7 @@ function applyProjectRow(row) {
   };
   if (idx !== -1) projects[idx] = merged;
   else projects.push(merged);
+  return true;
 }
 
 // currentShift ({startTime, breakStart, totalBreakMs, ...}) and a
@@ -173,6 +178,62 @@ function shiftToParams(record) {
   };
 }
 
+function shiftRowToActiveShift(row) {
+  return {
+    syncId: row.id,
+    projectId: resolveLocalProjectId(row.project_id),
+    startTime: getMsTimestamp(row.clock_in),
+    breakStart: row.break_start ? getMsTimestamp(row.break_start) : null,
+    totalBreakMs: Number(row.total_break_ms) || 0,
+    notes: row.notes || "",
+    updatedAt: getMsTimestamp(row.updated_at),
+  };
+}
+
+function isSyncIdAbsorbedIntoMerge(syncId) {
+  return logs.some(
+    (l) => Array.isArray(l.mergedSyncIds) && l.mergedSyncIds.includes(syncId),
+  );
+}
+
+// Two devices both clocked in (typically while one was offline) — two
+// different `status: 'active'` rows exist. Only one can be currentShift
+// (an in-progress shift belongs to exactly one project, and the UI has one
+// timer). The newer updatedAt wins (caller decides); the loser is NOT
+// silently dropped — it's recorded here as an UNVERIFIED shifts conflict,
+// with enough data to re-enter it by hand. verifyShiftConflicts() then
+// checks the loser's CURRENT server state before doing anything
+// destructive: if it was actually already clocked out/deleted (this was
+// just an out-of-order delivery, not a real double clock-in), the entry is
+// dropped and the completed row applied normally; only a loser that's
+// still genuinely active gets soft-deleted server-side and shown to the
+// user. Without that check, an out-of-order pull could delete a
+// legitimately completed shift.
+function recordActiveShiftConflict(loser, winner) {
+  if (!loser || !loser.syncId || hasSyncConflict("shifts", loser.syncId)) {
+    return false;
+  }
+  console.warn(
+    "WorkLog Pro: two active shifts detected (both devices clocked in) — keeping the most recently updated one, the other is held for review in syncConflicts:",
+    { kept: winner && winner.syncId, discarded: loser.syncId },
+  );
+  syncConflicts.push({
+    table: "shifts",
+    id: loser.syncId,
+    detectedAt: getMsTimestamp(),
+    verified: false,
+    keptSyncId: winner ? winner.syncId : null,
+    shift: {
+      projectId: loser.projectId || null,
+      startTime: loser.startTime,
+      breakStart: loser.breakStart || null,
+      totalBreakMs: Number(loser.totalBreakMs) || 0,
+      notes: loser.notes || "",
+    },
+  });
+  return true;
+}
+
 function applyShiftRow(row) {
   const rowUpdated = getMsTimestamp(row.updated_at);
   const localProjectId = resolveLocalProjectId(row.project_id);
@@ -184,7 +245,7 @@ function applyShiftRow(row) {
   if (row.deleted_at) {
     if (matchesCurrentShift) currentShift = null;
     if (logIdx !== -1) logs.splice(logIdx, 1);
-    return;
+    return matchesCurrentShift || logIdx !== -1;
   }
 
   const localUpdated = matchesCurrentShift
@@ -193,28 +254,35 @@ function applyShiftRow(row) {
       ? logs[logIdx].updatedAt || 0
       : 0;
   if ((matchesCurrentShift || logIdx !== -1) && rowUpdated <= localUpdated)
-    return;
+    return false;
 
   if (row.status === "active") {
+    // A session already folded into a same-day merge on this device — its
+    // hours live in that merged log now. Adopting it as currentShift would
+    // resurrect a shift that's already been clocked out (this is exactly
+    // what a late realtime echo of the original clock-in looks like).
+    if (logIdx === -1 && isSyncIdAbsorbedIntoMerge(row.id)) return false;
+
+    const incoming = shiftRowToActiveShift(row);
+
     // A DIFFERENT local currentShift already exists (two devices both
-    // think they clocked in) — LWW: only replace if this row is newer.
+    // think they clocked in) — LWW picks the winner, the loser is held
+    // for verification instead of vanishing (see
+    // recordActiveShiftConflict()).
     if (currentShift && currentShift.syncId !== row.id) {
-      if (rowUpdated <= (currentShift.updatedAt || 0)) return;
+      if (rowUpdated <= (currentShift.updatedAt || 0)) {
+        // true only if syncConflicts actually gained an entry (a repeat
+        // pull of the same losing row is a no-op)
+        return recordActiveShiftConflict(incoming, currentShift);
+      }
+      recordActiveShiftConflict({ ...currentShift }, incoming);
     }
     // Was completed locally but the server says active again (a pulled
     // edit reopening it, or this device's own earlier completion hasn't
     // reached the server yet) — trust the newer server row (LWW already
     // confirmed above).
     if (logIdx !== -1) logs.splice(logIdx, 1);
-    currentShift = {
-      syncId: row.id,
-      projectId: localProjectId,
-      startTime: getMsTimestamp(row.clock_in),
-      breakStart: row.break_start ? getMsTimestamp(row.break_start) : null,
-      totalBreakMs: Number(row.total_break_ms) || 0,
-      notes: row.notes || "",
-      updatedAt: rowUpdated,
-    };
+    currentShift = incoming;
     // Land the app in the shift's project, not just adopt the shift data —
     // an active shift pulled from another device (or adopted after a push
     // conflict via pushOneOp()'s "adopted-server" path) should open
@@ -222,7 +290,16 @@ function applyShiftRow(row) {
     // picker whenever currentShift is set, so this is what makes that land
     // on the right project.
     if (localProjectId) activeProjectId = localProjectId;
+    return true;
   } else {
+    // Remote clock-out of the shift this device is showing as running.
+    // Deliberately does NOT run consolidateDailyLogs() here: the device
+    // that clocked out already ran it and pushed the merged row + the
+    // soft-deletes of the absorbed sessions, which arrive as their own
+    // rows. Merging again on the receiving side would race that — the
+    // canonical session is chosen by smallest LOCAL numeric id, and
+    // pulled rows get fresh local ids, so two devices could each pick a
+    // different canonical row and soft-delete the other's, losing both.
     if (matchesCurrentShift) currentShift = null;
 
     // Defense-in-depth against the orphaned-duplicate sync gap (see
@@ -237,24 +314,18 @@ function applyShiftRow(row) {
     // a genuine 3h+4h/7h total silently inflated to 11h after exactly
     // this kind of re-pull). Re-push its deletion instead of adding it
     // locally, so the server stops offering it up on future pulls too.
-    if (logIdx === -1) {
-      const alreadyAbsorbedBy = logs.find(
-        (l) =>
-          Array.isArray(l.mergedSyncIds) && l.mergedSyncIds.includes(row.id),
-      );
-      if (alreadyAbsorbedBy) {
-        enqueueSyncOp("shifts", {
-          syncId: row.id,
-          projectId: localProjectId,
-          startTimeISO: row.clock_in,
-          endTimeISO: row.clock_out,
-          breakMs: Number(row.total_break_ms) || 0,
-          notes: row.notes || "",
-          deletedAt: rowUpdated + 1,
-          updatedAt: rowUpdated + 1,
-        });
-        return;
-      }
+    if (logIdx === -1 && isSyncIdAbsorbedIntoMerge(row.id)) {
+      enqueueSyncOp("shifts", {
+        syncId: row.id,
+        projectId: localProjectId,
+        startTimeISO: row.clock_in,
+        endTimeISO: row.clock_out,
+        breakMs: Number(row.total_break_ms) || 0,
+        notes: row.notes || "",
+        deletedAt: rowUpdated + 1,
+        updatedAt: rowUpdated + 1,
+      }).then(() => scheduleSync());
+      return matchesCurrentShift;
     }
 
     const clockInMs = getMsTimestamp(row.clock_in);
@@ -286,6 +357,7 @@ function applyShiftRow(row) {
     };
     if (logIdx !== -1) logs[logIdx] = merged;
     else logs.unshift(merged);
+    return true;
   }
 }
 
@@ -308,9 +380,9 @@ function applyExpenseRow(row) {
 
   if (row.deleted_at) {
     if (idx !== -1) expenses.splice(idx, 1);
-    return;
+    return idx !== -1;
   }
-  if (idx !== -1 && rowUpdated <= (expenses[idx].updatedAt || 0)) return;
+  if (idx !== -1 && rowUpdated <= (expenses[idx].updatedAt || 0)) return false;
 
   const merged = {
     id: idx !== -1 ? expenses[idx].id : nextLocalNumericId(),
@@ -330,6 +402,7 @@ function applyExpenseRow(row) {
   };
   if (idx !== -1) expenses[idx] = merged;
   else expenses.unshift(merged);
+  return true;
 }
 
 function invoiceToParams(record) {
@@ -380,9 +453,9 @@ function applyInvoiceRow(row) {
 
   if (row.deleted_at) {
     if (idx !== -1) invoices.splice(idx, 1);
-    return;
+    return idx !== -1;
   }
-  if (idx !== -1 && rowUpdated <= (invoices[idx].updatedAt || 0)) return;
+  if (idx !== -1 && rowUpdated <= (invoices[idx].updatedAt || 0)) return false;
 
   const payload = row.line_items || {};
   const meta = payload.meta || {};
@@ -451,6 +524,7 @@ function applyInvoiceRow(row) {
   };
   if (idx !== -1) invoices[idx] = merged;
   else invoices.unshift(merged);
+  return true;
 }
 
 const TABLE_SYNC_CONFIG = {
@@ -475,6 +549,38 @@ const TABLE_SYNC_CONFIG = {
     applyRow: applyInvoiceRow,
   },
 };
+
+// A record this device deleted locally is already gone from its array, so
+// the per-table LWW guard above can't see it — a late-arriving row for it
+// (most often a realtime echo of an EARLIER push of the same record, e.g.
+// the clock-in event landing after a same-day merge already absorbed and
+// soft-deleted that session) would otherwise be re-added as brand new.
+// pendingDeletions' full record snapshot (Rule 9) carries the deletion's
+// updatedAt: a row no newer than that is stale, a genuinely newer row
+// still wins per normal LWW.
+function isLocallyDeleted(serverTable, row) {
+  const localTable = localTableNameFor(serverTable);
+  const rowUpdated = getMsTimestamp(row.updated_at);
+  return pendingDeletions.some(
+    (pd) =>
+      pd.table === localTable &&
+      pd.record &&
+      pd.record.syncId === row.id &&
+      rowUpdated <= (pd.record.updatedAt || pd.deletedAt || 0),
+  );
+}
+
+// The single per-row apply path for every source of server rows — the
+// cursor pull, a realtime event, a push the server rejected as stale, and
+// the clock-in active-shift check. Same LWW guard, same project-id
+// mapping, same applyInvoiceRow() merge, regardless of where the row came
+// from. Returns whether local state changed.
+function applyRemoteRow(table, row) {
+  const config = TABLE_SYNC_CONFIG[table];
+  if (!config || !row || !row.id) return false;
+  if (!row.deleted_at && isLocallyDeleted(table, row)) return false;
+  return !!config.applyRow(row);
+}
 
 // ---------------------------------------------------------------------
 // Push
@@ -586,14 +692,7 @@ async function pushOneOp(client, op) {
         .select("*")
         .maybeSingle();
       if (fetchErr) throw fetchErr;
-      if (
-        row &&
-        getMsTimestamp(row.updated_at) > (userSettingsUpdatedAt || 0)
-      ) {
-        businessName = row.business_name || "";
-        signatureImage = row.signature_image || null;
-        userSettingsUpdatedAt = getMsTimestamp(row.updated_at);
-      }
+      if (row) applyUserSettingsRow(row);
       return "adopted-server";
     }
     return "pushed";
@@ -651,20 +750,25 @@ async function pushOneOp(client, op) {
       .eq("id", record.syncId)
       .maybeSingle();
     if (fetchErr) throw fetchErr;
-    if (row) config.applyRow(row);
+    if (row) applyRemoteRow(table, row);
     return "adopted-server";
   }
 
   return "pushed";
 }
 
+// Resolves { changed, failed }: changed = some push came back
+// "adopted-server" (the server's newer row was applied locally, so the UI
+// needs a re-render); failed = an op errored and is still queued (drives
+// the "Sync issue — retrying" status).
 async function pushPendingOps() {
-  if (!isSupabaseConfigured()) return;
+  const result = { changed: false, failed: false };
+  if (!isSupabaseConfigured()) return result;
   const client = initSupabaseClient();
-  if (!client) return;
+  if (!client) return result;
 
   const ops = await getAllPendingOps();
-  if (ops.length === 0) return;
+  if (ops.length === 0) return result;
 
   // Projects first — shifts/expenses/invoices reference project_id as a
   // server-side uuid FK, so a brand-new project must land before any
@@ -677,7 +781,10 @@ async function pushPendingOps() {
   let anyApplied = false;
   for (const op of ordered) {
     try {
-      await pushOneOp(client, op);
+      const outcome = await pushOneOp(client, op);
+      if (outcome === "adopted-server" || outcome === "conflict") {
+        result.changed = true;
+      }
       await removePendingOp(op.opId);
       if (op.record.deletedAt)
         markPendingDeletionSynced(op.table, op.record.id);
@@ -687,6 +794,7 @@ async function pushPendingOps() {
         "WorkLog Pro: sync push failed, leaving it queued for the next cycle:",
         err,
       );
+      result.failed = true;
       break; // stop this cycle; retry everything still queued next time
     }
   }
@@ -695,11 +803,22 @@ async function pushPendingOps() {
     prunePendingDeletions();
     persistState();
   }
+  return result;
 }
 
 // ---------------------------------------------------------------------
 // Pull
 // ---------------------------------------------------------------------
+
+function applyUserSettingsRow(row) {
+  if (!row) return false;
+  const rowUpdated = getMsTimestamp(row.updated_at);
+  if (rowUpdated <= (userSettingsUpdatedAt || 0)) return false;
+  businessName = row.business_name || "";
+  signatureImage = row.signature_image || null;
+  userSettingsUpdatedAt = rowUpdated;
+  return true;
+}
 
 async function pullUserSettingsRow(client) {
   const { data, error } = await client
@@ -707,39 +826,156 @@ async function pullUserSettingsRow(client) {
     .select("*")
     .maybeSingle();
   if (error) throw error;
-  if (!data) return;
-  const rowUpdated = getMsTimestamp(data.updated_at);
-  if (rowUpdated <= (userSettingsUpdatedAt || 0)) return;
-  businessName = data.business_name || "";
-  signatureImage = data.signature_image || null;
-  userSettingsUpdatedAt = rowUpdated;
+  return applyUserSettingsRow(data);
 }
 
-async function pullChanges() {
-  if (!isSupabaseConfigured()) return;
-  const client = initSupabaseClient();
-  if (!client) return;
+// Why the cursor needs more than `updated_at > syncCursor`: updated_at is
+// CLIENT-supplied at edit time (required for LWW), so it says when a
+// record was edited, not when it reached the server. A row pushed late
+// (offline, or the old 5-minute push delay) or by a device whose clock
+// runs a few seconds behind can arrive with an updated_at OLDER than a
+// cursor this device already advanced past — and a strict `>` filter
+// then skips it forever. That was a real cause of "the other device's
+// clock-in never shows up."
+//
+// Preferred fix: a server-maintained `server_updated_at` column (set by a
+// trigger on every insert/update — see migrations/005_realtime_sync.sql),
+// which orders rows by arrival at the server. Until that column exists,
+// fall back to updated_at with a generous overlap window. Detected per
+// session by the column-not-found error (SQLSTATE 42703), so this works
+// before and after the migration is applied with no code change. A small
+// overlap is kept in server mode too, for two transactions committing out
+// of order. Re-pulled rows are harmless: applyRemoteRow()'s LWW guard
+// turns them into no-ops.
+let _serverCursorColumnAvailable = null; // null = not probed yet this session
+const SERVER_CURSOR_OVERLAP_MS = 60 * 1000;
+const FALLBACK_CURSOR_OVERLAP_MS = 15 * 60 * 1000;
 
-  const cursorISO = syncCursor ? msToISO(syncCursor) : "1970-01-01T00:00:00Z";
-  let maxSeen = syncCursor || 0;
-
-  for (const table of ["projects", "shifts", "expenses", "invoices"]) {
+async function fetchChangedRows(client, table) {
+  if (_serverCursorColumnAvailable !== false) {
+    const since = syncCursor ? syncCursor - SERVER_CURSOR_OVERLAP_MS : 0;
     const { data, error } = await client
       .from(table)
       .select("*")
-      .gt("updated_at", cursorISO);
-    if (error) throw error;
-    (data || []).forEach((row) => {
-      TABLE_SYNC_CONFIG[table].applyRow(row);
-      const rowMs = getMsTimestamp(row.updated_at);
-      if (rowMs > maxSeen) maxSeen = rowMs;
-    });
+      .gt("server_updated_at", msToISO(since));
+    if (!error) {
+      _serverCursorColumnAvailable = true;
+      return { rows: data || [], cursorField: "server_updated_at" };
+    }
+    if (error.code !== "42703") throw error;
+    _serverCursorColumnAvailable = false;
+  }
+  const since = syncCursor ? syncCursor - FALLBACK_CURSOR_OVERLAP_MS : 0;
+  const { data, error } = await client
+    .from(table)
+    .select("*")
+    .gt("updated_at", msToISO(since));
+  if (error) throw error;
+  return { rows: data || [], cursorField: "updated_at" };
+}
+
+// Resolves true if any row actually changed local state.
+async function pullChanges() {
+  if (!isSupabaseConfigured()) return false;
+  const client = initSupabaseClient();
+  if (!client) return false;
+
+  let maxSeen = syncCursor || 0;
+  let changed = false;
+
+  for (const table of ["projects", "shifts", "expenses", "invoices"]) {
+    const { rows, cursorField } = await fetchChangedRows(client, table);
+    // Oldest edit first, so a shift's completion (older) is applied before
+    // a newer clock-in on the same account — otherwise the newer active
+    // row could be mistaken for a second simultaneous clock-in while the
+    // old one still looks running locally.
+    rows
+      .sort(
+        (a, b) => getMsTimestamp(a.updated_at) - getMsTimestamp(b.updated_at),
+      )
+      .forEach((row) => {
+        if (applyRemoteRow(table, row)) changed = true;
+        const rowMs = getMsTimestamp(row[cursorField]);
+        if (rowMs > maxSeen) maxSeen = rowMs;
+      });
   }
 
-  await pullUserSettingsRow(client);
+  if (await pullUserSettingsRow(client)) changed = true;
 
   syncCursor = maxSeen;
   persistState();
+  return changed;
+}
+
+// Second half of recordActiveShiftConflict() — runs after each pull.
+// Looks up each unverified losing shift's CURRENT server state before
+// acting, so an out-of-order delivery never destroys a real record.
+// Resolves true if local state changed.
+async function verifyShiftConflicts(client) {
+  const pending = syncConflicts.filter(
+    (c) => c.table === "shifts" && !c.verified,
+  );
+  if (pending.length === 0) return false;
+
+  let changed = false;
+  for (const c of pending) {
+    // Events since detection already made the "loser" the running shift
+    // again — nothing left to resolve.
+    if (currentShift && currentShift.syncId === c.id) {
+      clearSyncConflict("shifts", c.id);
+      changed = true;
+      continue;
+    }
+
+    const { data: row, error } = await client
+      .from("shifts")
+      .select("*")
+      .eq("id", c.id)
+      .maybeSingle();
+    if (error) throw error;
+
+    if (row && (row.deleted_at || row.status !== "active")) {
+      // Not a real double clock-in: that shift had already been clocked
+      // out (or deleted) — this was only an out-of-order delivery. Apply
+      // its real final state and drop the conflict.
+      clearSyncConflict("shifts", c.id);
+      applyRemoteRow("shifts", row);
+      changed = true;
+      continue;
+    }
+
+    // Genuine: still active on the server (or never pushed). Soft-delete
+    // it so it can't linger as a second running shift (a later clock-in
+    // check would otherwise adopt it), and keep its data in the conflict
+    // entry for the user to re-enter by hand. Same deletion pattern as
+    // every other delete in the app (Rule 9).
+    c.verified = true;
+    const tombstone = {
+      id: c.id,
+      syncId: c.id,
+      projectId: c.shift.projectId,
+      startTime: c.shift.startTime,
+      breakStart: c.shift.breakStart,
+      totalBreakMs: c.shift.totalBreakMs,
+      notes: c.shift.notes,
+      deletedAt: getMsTimestamp(),
+    };
+    stampAndSync("logs", tombstone);
+    pendingDeletions.push({
+      table: "logs",
+      id: c.id,
+      deletedAt: tombstone.deletedAt,
+      synced: false,
+      record: { ...tombstone },
+    });
+    changed = true;
+  }
+
+  if (changed) {
+    persistState();
+    if (typeof renderSyncConflicts === "function") renderSyncConflicts();
+  }
+  return changed;
 }
 
 // ---------------------------------------------------------------------
@@ -840,16 +1076,419 @@ async function reconcileLocalWithServer() {
 // Orchestration + triggers
 // ---------------------------------------------------------------------
 
-async function runSyncCycle() {
+// Sync activity, read by core/auth.js's renderSyncStatus() for the status
+// indicator. In-memory only (not wt_state) — it describes this session.
+let _syncActivity = "idle"; // "idle" | "syncing" | "ok" | "error"
+let _lastSyncOkAt = null;
+let _syncingRenderTimer = null;
+
+function getSyncActivity() {
+  return _syncActivity;
+}
+
+function getLastSyncOkAt() {
+  return _lastSyncOkAt;
+}
+
+function setSyncActivity(state) {
+  _syncActivity = state;
+  if (state === "ok") _lastSyncOkAt = Date.now();
+  if (typeof renderSyncStatus !== "function") return;
+  if (_syncingRenderTimer) {
+    clearTimeout(_syncingRenderTimer);
+    _syncingRenderTimer = null;
+  }
+  // A typical cycle finishes in a few hundred ms — only show "Syncing…"
+  // if it's still going after a short delay, so the 30s foreground poll
+  // doesn't make the indicator flicker every time.
+  if (state === "syncing") {
+    _syncingRenderTimer = setTimeout(() => {
+      _syncingRenderTimer = null;
+      renderSyncStatus();
+    }, 600);
+  } else {
+    renderSyncStatus();
+  }
+}
+
+// Something adopted from another device just started (or switched) the
+// running shift — if the launch-time project picker is still open, close
+// it: the shift decides the project (CLAUDE.md 4H), and switching is
+// blocked while a shift runs anyway.
+function closePickerIfShiftAdopted(prevShiftSyncId) {
+  if (!currentShift || currentShift.syncId === prevShiftSyncId) return;
+  const picker = document.getElementById("projectPickerScreen");
+  if (
+    picker &&
+    !picker.classList.contains("hidden") &&
+    typeof closeProjectPicker === "function"
+  ) {
+    closeProjectPicker();
+  }
+}
+
+async function runSyncCycleOnce() {
   if (!isSupabaseConfigured() || typeof getSession !== "function") return;
+  // Offline: don't even try — ops stay queued in IndexedDB and the
+  // 'online' listener below starts a cycle the moment the network is back.
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    setSyncActivity("idle");
+    return;
+  }
   try {
     const session = await getSession();
-    if (!session) return;
-    await pushPendingOps();
-    await pullChanges();
-    if (typeof renderUI === "function") renderUI();
+    if (!session) {
+      setSyncActivity("idle");
+      return;
+    }
+    setSyncActivity("syncing");
+    const prevShiftSyncId = currentShift ? currentShift.syncId : null;
+    const pushResult = await pushPendingOps();
+    const pulled = await pullChanges();
+    const client = initSupabaseClient();
+    const resolved = client ? await verifyShiftConflicts(client) : false;
+    if (pushResult.changed || pulled || resolved) {
+      closePickerIfShiftAdopted(prevShiftSyncId);
+      if (typeof renderUI === "function") renderUI();
+    }
+    setSyncActivity(pushResult.failed ? "error" : "ok");
   } catch (err) {
     console.error("WorkLog Pro: sync cycle failed (will retry):", err);
+    setSyncActivity("error");
+  }
+}
+
+// Hard upper bound per cycle, same 20s the Sync Now button already uses
+// (SYNC_NOW_BUTTON_TIMEOUT_MS in core/auth.js) — see that constant's
+// comment: a fetch that never settles (dropped connection, backgrounded
+// app, device sleep) must never wedge sync permanently. Matters even more
+// now that runSyncCycle() is single-flight: without this, one hung cycle
+// would block every later cycle forever.
+const SYNC_CYCLE_TIMEOUT_MS = 20000;
+
+let _syncInFlight = null;
+let _syncRerunRequested = false;
+let _lastCycleFinishedAt = 0;
+
+// Single-flight: at most one cycle runs at a time. A call while one is
+// running doesn't start a parallel cycle (they'd race on the same queue)
+// — it marks "run again once this one finishes" and returns the in-flight
+// promise, so a caller awaiting it (startup gate, Sync Now) still waits
+// for a cycle that includes its own changes. Never rejects.
+function runSyncCycle() {
+  if (_syncInFlight) {
+    _syncRerunRequested = true;
+    return _syncInFlight;
+  }
+  _syncInFlight = (async () => {
+    try {
+      do {
+        _syncRerunRequested = false;
+        const finished = await withTimeout(
+          () => runSyncCycleOnce().then(() => true),
+          SYNC_CYCLE_TIMEOUT_MS,
+        );
+        if (!finished) {
+          // Timed out: release the lock anyway (the hung call is left to
+          // settle on its own — every apply is LWW-guarded and queue ops
+          // coalesce, so a late finish is harmless).
+          console.warn(
+            "WorkLog Pro: sync cycle exceeded its time limit — releasing it so later cycles can run.",
+          );
+          setSyncActivity("error");
+          break;
+        }
+      } while (_syncRerunRequested);
+    } finally {
+      _syncInFlight = null;
+      _lastCycleFinishedAt = Date.now();
+    }
+  })();
+  return _syncInFlight;
+}
+
+// The instant-push path: core/storage.js's stampAndSync()/
+// stampAndSyncSettings() call this right after their op lands in the
+// IndexedDB queue, so a local edit (clock in, break, clock out, ...)
+// reaches Supabase within about half a second instead of waiting for the
+// next periodic cycle. Debounced so a burst of edits (clockOut()'s
+// log + merge + soft-deletes) becomes one cycle. Signed out / offline /
+// unconfigured all fall through to runSyncCycleOnce()'s own early exits —
+// the op simply stays queued, exactly like before.
+const SCHEDULE_SYNC_DEBOUNCE_MS = 400;
+let _scheduleSyncTimer = null;
+
+function scheduleSync(delayMs) {
+  if (!isSupabaseConfigured()) return;
+  if (_scheduleSyncTimer) clearTimeout(_scheduleSyncTimer);
+  _scheduleSyncTimer = setTimeout(
+    () => {
+      _scheduleSyncTimer = null;
+      runSyncCycle();
+    },
+    delayMs === undefined ? SCHEDULE_SYNC_DEBOUNCE_MS : delayMs,
+  );
+}
+
+// ---------------------------------------------------------------------
+// Realtime (the fast path)
+// ---------------------------------------------------------------------
+//
+// One channel, postgres_changes on all five synced tables, filtered to
+// this user's rows (owner column is user_id on every table — verified
+// against the live schema). Each event's row goes through the SAME
+// applyRemoteRow() the cursor pull uses, so mapping/LWW/merge logic
+// exists exactly once. Echoes of this device's own pushes are no-ops by
+// construction: the pushed row's updated_at equals the local record's
+// updatedAt (ms precision both ways), and the LWW guard is `<=`.
+//
+// Realtime never advances syncCursor — the cursor stays owned by
+// pullChanges(), which is the safety net for anything realtime missed
+// (socket dropped while backgrounded, events before subscription, ...).
+// Every (re)subscribe triggers a catch-up cycle for exactly that reason.
+//
+// Requires the tables to be in the supabase_realtime publication — see
+// migrations/005_realtime_sync.sql. If they aren't, the channel still
+// subscribes but no events arrive, and everything degrades to the
+// instant-push + resume + 30s-poll behavior below.
+const REALTIME_TABLES = [
+  "projects",
+  "shifts",
+  "expenses",
+  "invoices",
+  "user_settings",
+];
+const REALTIME_MAX_BACKOFF_MS = 30000;
+let _realtimeChannel = null;
+let _realtimeUserId = null;
+let _realtimeWanted = false;
+let _realtimeRetryTimer = null;
+let _realtimeBackoffMs = 0;
+
+function handleRealtimeChange(table, payload) {
+  try {
+    // Hard deletes only come from the server's 7-day pg_cron purge of
+    // rows that were already soft-deleted (and synced as such) — nothing
+    // to apply.
+    if (!payload || payload.eventType === "DELETE") return;
+    const row = payload.new;
+    if (!row) return;
+
+    const prevShiftSyncId = currentShift ? currentShift.syncId : null;
+    let changed;
+    if (table === "user_settings") {
+      changed = applyUserSettingsRow(row);
+    } else {
+      // A child row whose project hasn't reached this device yet (that
+      // project's own event was missed) — applying it now would orphan it
+      // under projectId null. Let a cursor pull fetch both, projects first.
+      if (
+        table !== "projects" &&
+        row.project_id &&
+        !resolveLocalProjectId(row.project_id)
+      ) {
+        scheduleSync(0);
+        return;
+      }
+      changed = applyRemoteRow(table, row);
+    }
+    if (!changed) return;
+
+    persistState();
+    closePickerIfShiftAdopted(prevShiftSyncId);
+    if (typeof renderUI === "function") renderUI();
+    if (syncConflicts.some((c) => c.table === "shifts" && !c.verified)) {
+      scheduleSync(0); // verifyShiftConflicts() runs inside the cycle
+    }
+  } catch (err) {
+    console.error("WorkLog Pro: failed to apply realtime change:", err);
+  }
+}
+
+function teardownRealtimeChannel() {
+  const channel = _realtimeChannel;
+  _realtimeChannel = null; // set first, so its CLOSED callback is ignored as stale
+  if (!channel) return;
+  const client = initSupabaseClient();
+  try {
+    if (client) client.removeChannel(channel);
+  } catch (err) {}
+}
+
+function scheduleRealtimeResubscribe() {
+  if (_realtimeRetryTimer || !_realtimeWanted) return;
+  _realtimeBackoffMs = Math.min(
+    Math.max(1000, _realtimeBackoffMs * 2),
+    REALTIME_MAX_BACKOFF_MS,
+  );
+  _realtimeRetryTimer = setTimeout(() => {
+    _realtimeRetryTimer = null;
+    teardownRealtimeChannel();
+    startRealtime();
+  }, _realtimeBackoffMs);
+}
+
+async function startRealtime() {
+  if (!isSupabaseConfigured()) return;
+  const client = initSupabaseClient();
+  if (!client || typeof client.channel !== "function") return;
+  let session;
+  try {
+    session = await getSession();
+  } catch (err) {
+    return;
+  }
+  if (!session || !session.user) return;
+  _realtimeWanted = true;
+
+  if (
+    _realtimeChannel &&
+    _realtimeUserId === session.user.id &&
+    (_realtimeChannel.state === "joined" || _realtimeChannel.state === "joining")
+  ) {
+    return; // already live for this user
+  }
+  teardownRealtimeChannel();
+  _realtimeUserId = session.user.id;
+
+  // postgres_changes are RLS-checked against the socket's JWT — make sure
+  // it's this session's token, not the anon key, before joining.
+  try {
+    if (client.realtime && typeof client.realtime.setAuth === "function") {
+      client.realtime.setAuth(session.access_token);
+    }
+  } catch (err) {}
+
+  const filter = `user_id=eq.${session.user.id}`;
+  const channel = client.channel(`worklogpro-sync-${session.user.id}`);
+  REALTIME_TABLES.forEach((table) => {
+    channel.on(
+      "postgres_changes",
+      { event: "*", schema: "public", table, filter },
+      (payload) => handleRealtimeChange(table, payload),
+    );
+  });
+  _realtimeChannel = channel;
+
+  channel.subscribe((status, err) => {
+    if (channel !== _realtimeChannel) return; // a channel we already replaced
+    if (status === "SUBSCRIBED") {
+      _realtimeBackoffMs = 0;
+      scheduleSync(0); // catch up on anything that happened while not subscribed
+      return;
+    }
+    if (
+      status === "CHANNEL_ERROR" ||
+      status === "TIMED_OUT" ||
+      status === "CLOSED"
+    ) {
+      if (!_realtimeWanted) return;
+      console.warn(
+        `WorkLog Pro: realtime channel ${status} — resubscribing with backoff.`,
+        err || "",
+      );
+      scheduleRealtimeResubscribe();
+    }
+  });
+}
+
+function stopRealtime() {
+  _realtimeWanted = false;
+  if (_realtimeRetryTimer) {
+    clearTimeout(_realtimeRetryTimer);
+    _realtimeRetryTimer = null;
+  }
+  _realtimeBackoffMs = 0;
+  teardownRealtimeChannel();
+  _realtimeUserId = null;
+}
+
+// iOS suspends a backgrounded home-screen PWA and kills its websocket;
+// the channel object can still claim "joined" until a heartbeat fails.
+// On resume, resubscribe unless the socket is verifiably connected and
+// the channel joined. (The resume handler's catch-up cycle covers any
+// events missed in between either way.)
+function ensureRealtime() {
+  if (!_realtimeWanted) return;
+  const client = initSupabaseClient();
+  const socketConnected =
+    client &&
+    client.realtime &&
+    typeof client.realtime.isConnected === "function"
+      ? client.realtime.isConnected()
+      : true;
+  if (
+    _realtimeChannel &&
+    _realtimeChannel.state === "joined" &&
+    socketConnected
+  ) {
+    return;
+  }
+  if (_realtimeRetryTimer) {
+    clearTimeout(_realtimeRetryTimer);
+    _realtimeRetryTimer = null;
+  }
+  teardownRealtimeChannel();
+  startRealtime();
+}
+
+// ---------------------------------------------------------------------
+// Clock-in guard (core/shift-tracking.js's clockIn())
+// ---------------------------------------------------------------------
+//
+// Before minting a brand-new shift, check whether one is already running
+// on the server (started on another device and not yet seen here — e.g.
+// realtime missed it). If so, adopt that shift instead of creating a
+// second simultaneous one. Bounded to 2s so a slow network never makes the
+// Clock In button feel broken; offline / signed out / unconfigured return
+// false immediately and clockIn() behaves exactly as it always has.
+// Resolves true if currentShift is now set from the server.
+const CLOCK_IN_SERVER_CHECK_TIMEOUT_MS = 2000;
+
+async function adoptServerActiveShift() {
+  if (!isSupabaseConfigured()) return false;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return false;
+  }
+  const client = initSupabaseClient();
+  if (!client) return false;
+  try {
+    const session = await withTimeout(
+      () => getSession(),
+      CLOCK_IN_SERVER_CHECK_TIMEOUT_MS,
+    );
+    if (!session) return false;
+
+    const result = await withTimeout(
+      () =>
+        client
+          .from("shifts")
+          .select("*")
+          .eq("status", "active")
+          .is("deleted_at", null)
+          .order("updated_at", { ascending: false })
+          .limit(1),
+      CLOCK_IN_SERVER_CHECK_TIMEOUT_MS,
+    );
+    if (!result || result.error || !result.data || result.data.length === 0) {
+      return false;
+    }
+    const row = result.data[0];
+
+    if (row.project_id && !resolveLocalProjectId(row.project_id)) {
+      // Its project hasn't reached this device yet — a full cycle pulls
+      // projects first, then this same shift along with it.
+      await withTimeout(() => runSyncCycle(), CLOCK_IN_SERVER_CHECK_TIMEOUT_MS);
+    } else if (applyRemoteRow("shifts", row)) {
+      persistState();
+    }
+    return !!currentShift;
+  } catch (err) {
+    console.warn(
+      "WorkLog Pro: couldn't check the server for an already-running shift — clocking in locally:",
+      err,
+    );
+    return false;
   }
 }
 
@@ -878,13 +1517,93 @@ function withTimeout(promiseFactory, timeoutMs) {
   ]);
 }
 
+// ---------------------------------------------------------------------
+// Triggers (resume / focus / online / foreground poll)
+// ---------------------------------------------------------------------
+//
 // Deliberately does NOT skip pullChanges() just because the local push
-// queue is empty — the periodic/online triggers exist specifically to
-// pick up changes pushed from OTHER devices, and an empty local queue
-// says nothing about whether the server has new data. The only hard
-// early-exit is "not signed in" (runSyncCycle() above), which also covers
-// "Supabase isn't configured yet" — both make any network call pointless.
-window.addEventListener("online", runSyncCycle);
-// 5 minutes is a reasonable default, not a spec'd value — easy constant to
-// tune later if it turns out too chatty or too slow to pick up changes.
-setInterval(runSyncCycle, 5 * 60 * 1000);
+// queue is empty — these triggers exist specifically to pick up changes
+// pushed from OTHER devices. The only hard early-exits are "offline" and
+// "not signed in" (runSyncCycleOnce()), which also cover "Supabase isn't
+// configured yet".
+//
+// Resume matters most for the installed iOS PWA: bringing it back from
+// the background does NOT re-run DOMContentLoaded (so the startup sync
+// never re-runs), timers were frozen, and the websocket was killed. The
+// same listeners cover Electron, where closing the window only hides it
+// to the tray — showing/focusing it fires visibilitychange/focus.
+const FOREGROUND_POLL_MS = 30 * 1000;
+// focus + visibilitychange (+ pageshow) usually fire together on resume,
+// and desktop focus fires on every alt-tab — don't start a fresh cycle if
+// one just finished.
+const RESUME_SYNC_MIN_GAP_MS = 3000;
+
+function isPageVisible() {
+  return (
+    typeof document === "undefined" || document.visibilityState !== "hidden"
+  );
+}
+
+// Hidden longer than a realtime heartbeat interval: don't trust the
+// channel's own "joined" state (iOS can leave it claiming joined on a
+// socket it already killed) — resubscribe unconditionally.
+const REALTIME_STALE_AFTER_HIDDEN_MS = 20 * 1000;
+let _hiddenAt = null;
+
+function forceRealtimeResubscribe() {
+  if (!_realtimeWanted) return;
+  if (_realtimeRetryTimer) {
+    clearTimeout(_realtimeRetryTimer);
+    _realtimeRetryTimer = null;
+  }
+  teardownRealtimeChannel();
+  startRealtime();
+}
+
+// fromHidden: the page was actually hidden/backgrounded (visibilitychange
+// back to visible, or a bfcache pageshow) — always catch up then. The
+// RESUME_SYNC_MIN_GAP_MS throttle only applies to plain focus events
+// (alt-tab), where nothing could have been missed in the meantime anyway
+// thanks to realtime + instant push.
+function handleAppResumed(fromHidden, hiddenForMs) {
+  if (!isPageVisible()) return;
+  if (hiddenForMs > REALTIME_STALE_AFTER_HIDDEN_MS) forceRealtimeResubscribe();
+  else ensureRealtime();
+  if (!fromHidden && Date.now() - _lastCycleFinishedAt < RESUME_SYNC_MIN_GAP_MS) {
+    return;
+  }
+  scheduleSync(100);
+}
+
+function handleVisibilityChange() {
+  if (!isPageVisible()) {
+    _hiddenAt = Date.now();
+    return;
+  }
+  const hiddenForMs = _hiddenAt ? Date.now() - _hiddenAt : 0;
+  _hiddenAt = null;
+  handleAppResumed(true, hiddenForMs);
+}
+
+window.addEventListener("online", () => {
+  ensureRealtime();
+  scheduleSync(100);
+  if (typeof renderSyncStatus === "function") renderSyncStatus();
+});
+window.addEventListener("offline", () => {
+  if (typeof renderSyncStatus === "function") renderSyncStatus();
+});
+window.addEventListener("focus", () => handleAppResumed(false, 0));
+window.addEventListener("pageshow", (event) => {
+  // Restored from the back/forward cache: frozen for an unknown time.
+  if (event.persisted) handleAppResumed(true, Infinity);
+});
+document.addEventListener("visibilitychange", handleVisibilityChange);
+
+// Fallback poll while the app is in the foreground — the safety net for
+// realtime not being available (publication not set up yet, websocket
+// blocked by a network). Skipped while hidden: the resume handlers above
+// catch up the moment the app is visible again.
+setInterval(() => {
+  if (isPageVisible()) runSyncCycle();
+}, FOREGROUND_POLL_MS);
