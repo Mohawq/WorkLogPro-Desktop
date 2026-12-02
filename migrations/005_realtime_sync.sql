@@ -22,6 +22,25 @@
 --      Existing rows are backfilled with now(), so every device re-pulls
 --      everything once after this runs — harmless, LWW makes it a no-op.
 --
+--   3. upsert_shift cleanup (section 0b):
+--      a. Drops the stale 11-arg overload (pre-hourly_rate). With both
+--         overloads present, any call that omits p_hourly_rate is
+--         ambiguous (PostgREST PGRST203, confirmed live 2026-12-02). The
+--         client always sends all 12 named params (core/sync.js's
+--         shiftToParams() sets p_hourly_rate to null or a number, never
+--         undefined), so it only ever resolves to the 12-arg version.
+--      b. hourly_rate = excluded.hourly_rate
+--           -> hourly_rate = coalesce(excluded.hourly_rate, <shifts>.hourly_rate)
+--         so a push carrying a null rate (an active shift, a restored
+--         conflict shift, a stale client) can never erase a stored
+--         historical rate. Same rate-corruption class as commit 53caeed.
+--         Patched in place from the live definition (pg_get_functiondef),
+--         since the function's source isn't in this repo; aborts if the
+--         expected text isn't found rather than guessing.
+--
+-- Atomic: wrapped in BEGIN/COMMIT, so any failed check leaves nothing
+-- half-applied.
+--
 -- NOT needed (verified against the live schema on 2026-11-29):
 --   * shifts.break_start / shifts.total_break_ms — already exist, and
 --     upsert_shift already takes p_break_start / p_total_break_ms.
@@ -31,6 +50,8 @@
 --     client deliberately ignores.
 --   * Any change to the upsert_* RPCs — the trigger below sets
 --     server_updated_at on every insert/update, whatever wrote the row.
+
+begin;
 
 -- 0. Safety check --------------------------------------------------------
 -- The upsert_* RPCs' definitions aren't in this repo. If one is declared
@@ -56,6 +77,71 @@ begin
         r.proname, r.res;
     end if;
   end loop;
+end;
+$$;
+
+-- 0b. upsert_shift: one overload, rate never erased by a null push ------
+
+drop function if exists public.upsert_shift(
+  uuid, uuid, text, timestamptz, timestamptz, timestamptz,
+  bigint, text, timestamptz, timestamptz, timestamptz
+);
+
+do $$
+declare
+  n int;
+  fn regprocedure;
+  def text;
+  m text[];
+  target_ref text;
+begin
+  select count(*) into n
+  from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+  where ns.nspname = 'public' and p.proname = 'upsert_shift';
+  if n <> 1 then
+    raise exception 'expected exactly 1 upsert_shift overload after the drop, found % — the old one''s signature may differ; nothing was changed.', n;
+  end if;
+
+  select p.oid::regprocedure into fn
+  from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+  where ns.nspname = 'public' and p.proname = 'upsert_shift';
+
+  if pg_get_function_arguments(fn) !~* 'p_hourly_rate' then
+    raise exception 'the remaining upsert_shift (%) has no p_hourly_rate parameter — nothing was changed.', fn;
+  end if;
+
+  def := pg_get_functiondef(fn);
+
+  if def ~* 'coalesce\s*\(\s*excluded\.hourly_rate' then
+    raise notice 'upsert_shift already preserves hourly_rate — skipping (idempotent re-run).';
+  elsif def ~* 'hourly_rate\s*=\s*excluded\.hourly_rate' then
+    -- Reference the existing row the same way the INSERT names it: its
+    -- alias if it has one (INSERT INTO public.shifts AS s ...), else the
+    -- table name exactly as written.
+    m := regexp_match(def, 'insert\s+into\s+((?:public\.)?shifts)(?:\s+(?:as\s+)?(\w+))?', 'i');
+    if m is null then
+      raise exception 'could not find "INSERT INTO shifts" in upsert_shift — nothing was changed.';
+    end if;
+    target_ref := m[1];
+    if m[2] is not null and lower(m[2]) not in ('values', 'select', 'default', 'overriding', 'on') then
+      target_ref := m[2];
+    end if;
+
+    def := regexp_replace(
+      def,
+      'hourly_rate\s*=\s*excluded\.hourly_rate',
+      'hourly_rate = coalesce(excluded.hourly_rate, ' || target_ref || '.hourly_rate)',
+      'gi'
+    );
+    execute def; -- CREATE OR REPLACE: keeps owner, grants, SECURITY DEFINER, search_path
+
+    if pg_get_functiondef(fn) !~* 'coalesce\s*\(\s*excluded\.hourly_rate' then
+      raise exception 'upsert_shift patch did not take effect — rolled back.';
+    end if;
+    raise notice 'upsert_shift patched: hourly_rate = coalesce(excluded.hourly_rate, %.hourly_rate)', target_ref;
+  else
+    raise exception 'upsert_shift has no "hourly_rate = excluded.hourly_rate" assignment to patch — review it by hand; nothing was changed.';
+  end if;
 end;
 $$;
 
@@ -113,6 +199,27 @@ begin
 end;
 $$;
 
--- Check afterwards (expect 5 rows):
+commit;
+
+-- Make PostgREST forget the dropped overload right away.
+notify pgrst, 'reload schema';
+
+-- Checks afterwards (read-only):
+--
+-- (a) Realtime publication — expect 5 rows:
 --   select tablename from pg_publication_tables
 --   where pubname = 'supabase_realtime' and schemaname = 'public';
+--
+-- (b) Every sync RPC overload — expect exactly ONE row per function:
+--   select p.proname, pg_get_function_identity_arguments(p.oid) as args
+--   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--   where n.nspname = 'public'
+--     and p.proname in ('upsert_project','upsert_shift','upsert_expense',
+--                       'upsert_invoice','upsert_user_settings')
+--   order by 1, 2;
+--
+-- (c) The ON CONFLICT ... SET lists, to review null-overwrite behavior:
+--   select p.proname, substring(pg_get_functiondef(p.oid) from '(?i)do\s+update\s+set.*') as on_conflict_set
+--   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--   where n.nspname = 'public' and p.proname like 'upsert\_%'
+--   order by 1;
