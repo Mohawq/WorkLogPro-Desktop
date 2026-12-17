@@ -460,3 +460,58 @@ test("renumbering an exported, paid invoice reaches the server and the other dev
   }
   assert.equal(laptop.get("invoices")[0].numberSource, "manual");
 });
+
+// 2026-12-17: a test invoice took #17 and was deleted. The live unique
+// index still counts deleted rows, so renumbering the Starlink invoice to
+// 17 was reported as a sync conflict. A number held only by deleted
+// invoices is resolved automatically; a live duplicate still isn't.
+async function setupDeletedInvoice17() {
+  const env = await setup({ uniqueNumberIncludesDeleted: true });
+  const test17 = addInvoice(env.laptop, 17, { exported: true });
+  await env.laptop.sync();
+  env.laptop.ctx.deleteInvoice(test17.id);
+  await env.laptop.sync();
+  await env.phone.sync();
+  assert.ok(env.server.row("invoices", test17.syncId).deleted_at);
+  return env;
+}
+
+test("a number held only by a deleted invoice: pushed with the flag, no conflict", async () => {
+  const { server, phone } = await setupDeletedInvoice17();
+  const starlink = addInvoice(phone, 17, { exported: true });
+  await phone.sync(); // 23505 -> lookup -> flagged and re-queued
+  await phone.sync();
+  const row = server.row("invoices", starlink.syncId);
+  assert.ok(row && !row.deleted_at);
+  assert.equal(row.invoice_number, 17);
+  assert.equal(phone.get("syncConflicts").length, 0);
+  assert.equal(phone.queue().length, 0);
+});
+
+test("a conflict recorded before this fix is cleared on the next sync", async () => {
+  const { server, phone } = await setupDeletedInvoice17();
+  const starlink = addInvoice(phone, 17, { exported: true });
+  // As if its push had already failed under the old code: conflict
+  // recorded, op dropped from the queue.
+  await phone.ctx.clearAllPendingOps();
+  phone.set("syncConflicts", [{ table: "invoices", id: starlink.id, detectedAt: 1 }]);
+  await phone.sync();
+  await phone.sync();
+  assert.equal(phone.get("syncConflicts").length, 0);
+  assert.equal(server.row("invoices", starlink.syncId).invoice_number, 17);
+});
+
+test("a number held by a LIVE invoice is still a conflict for the user", async () => {
+  const { server, laptop, phone } = await setup({ uniqueNumberIncludesDeleted: true });
+  laptop.setOnline(false);
+  phone.setOnline(false);
+  addInvoice(laptop, 17, { exported: true });
+  const b = addInvoice(phone, 17, { exported: true });
+  laptop.setOnline(true);
+  phone.setOnline(true);
+  await laptop.sync();
+  await phone.sync();
+  await phone.sync();
+  assert.equal(server.row("invoices", b.syncId), null);
+  assert.equal(phone.get("syncConflicts").length, 1);
+});

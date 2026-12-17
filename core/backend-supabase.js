@@ -32,6 +32,10 @@
 //   8. A server-set server_updated_at (arrival time) used as pull cursor.
 //   9. A daily job hard-deleting rows soft-deleted >= 7 days ago (must stay
 //      shorter than sync.js's TOMBSTONE_RETENTION_MS, 8 days).
+//  10. Reading the caller's invoices that have a given invoice_number,
+//      deleted ones included (listInvoicesByNumber). Supabase's unique
+//      index counts soft-deleted rows, so sync.js needs to tell "taken by
+//      a deleted invoice" from a real duplicate.
 //   Auth: email + password sign-up (optional confirmation), sign-in,
 //   sign-out, a session that survives restarts, automatic token refresh.
 //
@@ -263,6 +267,22 @@ class BackendError extends Error {
     if (error) throw toBackendError(error, table);
     if (!data || data.length === 0) return { applied: false };
     return { applied: true, row: data[0] };
+  }
+
+  // -> [{ id, deleted_at, allow_duplicate_number }], deleted rows included
+  // (contract item 10). allow_duplicate_number may be missing before 007.
+  async function listInvoicesByNumber(invoiceNumber) {
+    const c = requireClient();
+    const { data, error } = await c
+      .from("invoices")
+      .select("*")
+      .eq("invoice_number", invoiceNumber);
+    if (error) throw toBackendError(error, "invoices");
+    return (data || []).map((r) => ({
+      id: r.id,
+      deleted_at: r.deleted_at || null,
+      allow_duplicate_number: !!r.allow_duplicate_number,
+    }));
   }
 
   async function getRow(table, id) {
@@ -566,6 +586,7 @@ class BackendError extends Error {
     auth,
     upsert,
     getRow,
+    listInvoicesByNumber,
     listChangedSince,
     listIdsAndTimestamps,
     listActiveShifts,

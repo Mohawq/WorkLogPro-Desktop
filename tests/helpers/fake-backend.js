@@ -47,6 +47,9 @@ function createFakeServer({
   clock,
   allowDuplicateNumberSupported = true,
   firstInvoiceNumber = 1,
+  // Supabase's live invoices_user_number_idx counts soft-deleted rows too
+  // (seen 2026-12-17: a deleted test invoice #17 blocked a renumber to 17).
+  uniqueNumberIncludesDeleted = false,
 } = {}) {
   if (!clock) clock = createClock();
   const rows = Object.fromEntries(TABLES.map((t) => [t, new Map()]));
@@ -125,7 +128,7 @@ function createFakeServer({
       others.some(
         (r) =>
           r.invoice_number === next.invoice_number &&
-          !r.deleted_at &&
+          (uniqueNumberIncludesDeleted || !r.deleted_at) &&
           !r.allow_duplicate_number,
       )
     ) {
@@ -184,6 +187,16 @@ function createFakeServer({
       async upsert(table, row) {
         const userId = call("upsert", table, row.id);
         return upsert(userId, table, copy(row), BackendError);
+      },
+      async listInvoicesByNumber(invoiceNumber) {
+        const userId = call("listInvoicesByNumber", "invoices");
+        return ownRows("invoices", userId)
+          .filter((r) => r.invoice_number === Number(invoiceNumber))
+          .map((r) => ({
+            id: r.id,
+            deleted_at: r.deleted_at || null,
+            allow_duplicate_number: !!r.allow_duplicate_number,
+          }));
       },
       async getRow(table, id) {
         const userId = call("getRow", table, id);

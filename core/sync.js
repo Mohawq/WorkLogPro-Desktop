@@ -908,6 +908,56 @@ function keepBothInvoiceNumbers(id) {
   return true;
 }
 
+// A "duplicate" invoice number that only DELETED invoices on the server
+// still hold isn't a real conflict: the live unique index counts
+// soft-deleted rows until the 7-day purge. Seen 2026-12-17: the Starlink
+// invoice renumbered to 17 collided with a test invoice #17 that had been
+// created and deleted earlier that day. Such an invoice gets the
+// "keep both numbers" flag automatically (it only exempts it from that
+// index; no live invoice shares the number) and is re-queued.
+// Returns true when that happened. Any doubt (lookup failed, a live row
+// holds the number, the record is gone) -> false, and the normal conflict
+// entry stands for the user to decide.
+async function resolveDeletedOnlyNumberClash(localId) {
+  if (!window.backend || typeof window.backend.listInvoicesByNumber !== "function") {
+    return false;
+  }
+  const inv = invoices.find((i) => i.id === localId);
+  if (!inv || inv.deletedAt) return false;
+  const number = parseInt(inv.invoiceNumber, 10);
+  if (!Number.isFinite(number)) return false;
+  let rows;
+  try {
+    rows = await window.backend.listInvoicesByNumber(number);
+  } catch (e) {
+    return false;
+  }
+  const others = rows.filter((r) => r.id !== inv.syncId);
+  if (others.length === 0 || others.some((r) => !r.deleted_at)) return false;
+  inv.allowDuplicateNumber = true;
+  stampAndSync("invoices", inv);
+  syncConflicts = syncConflicts.filter(
+    (c) => !(c.table === "invoices" && c.id === localId),
+  );
+  persistState();
+  if (typeof renderSyncConflicts === "function") renderSyncConflicts();
+  return true;
+}
+
+// Re-checks invoice conflicts already recorded (including ones from before
+// resolveDeletedOnlyNumberClash() existed). Once per cycle, cheap: one
+// lookup per open invoice conflict, and there are rarely any.
+async function recheckInvoiceNumberConflicts() {
+  const ids = syncConflicts
+    .filter((c) => c.table === "invoices")
+    .map((c) => c.id);
+  let changed = false;
+  for (const id of ids) {
+    if (await resolveDeletedOnlyNumberClash(id)) changed = true;
+  }
+  return changed;
+}
+
 async function pushOneOp(op) {
   const { table, record } = op;
 
@@ -1006,6 +1056,9 @@ async function pushOneOp(op) {
       // user manually re-triggers a push some other way while the
       // conflict is still unresolved) without it being a new distinct
       // conflict — don't append a second notification for the same invoice.
+      if (await resolveDeletedOnlyNumberClash(record.id)) {
+        return "requeued"; // replaced by the re-queued, flagged op (new rev, so it stays queued)
+      }
       if (!hasSyncConflict("invoices", record.id)) {
         syncConflicts.push({
           table: "invoices",
@@ -1072,7 +1125,7 @@ async function pushPendingOps() {
       // than break) keeps one unresolvable record from blocking every op
       // queued behind it.
       if (outcome === "deferred") continue;
-      if (outcome === "adopted-server" || outcome === "conflict") {
+      if (outcome === "adopted-server" || outcome === "conflict" || outcome === "requeued") {
         result.changed = true;
       }
       // Only if no newer edit of this record was queued meanwhile; if one
@@ -1577,7 +1630,9 @@ async function runSyncCycleOnce() {
     const prevShiftSyncId = currentShift ? currentShift.syncId : null;
     const pushResult = await pushPendingOps();
     const pulled = await pullChanges();
-    const resolved = await verifyShiftConflicts();
+    const shiftsResolved = await verifyShiftConflicts();
+    const invoicesResolved = await recheckInvoiceNumberConflicts();
+    const resolved = shiftsResolved || invoicesResolved;
     if (prunePendingDeletions()) persistState();
     if (pushResult.changed || pulled || resolved) {
       closePickerIfShiftAdopted(prevShiftSyncId);
