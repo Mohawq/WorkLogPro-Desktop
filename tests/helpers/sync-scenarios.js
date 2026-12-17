@@ -525,6 +525,37 @@ function defineSyncScenarios({ createServer, realtime = true, supabaseStates = f
     assert.equal(server.row("invoices", b.syncId), null);
     assert.equal(phone.get("syncConflicts").length, 1);
   });
+
+  // Endless-sync report, 2026-12-17. If the server keeps refusing the number
+  // even with the keep-both flag, the deleted-number fix used to flag,
+  // re-stamp and re-queue the same invoice every cycle, so sync never
+  // settled. Now a flagged invoice that's still refused becomes a normal
+  // conflict and the queue empties.
+  test("a flagged invoice the server still refuses doesn't make sync loop forever", async () => {
+    const { phone } = await setupDeletedInvoice17();
+    const realUpsert = phone.ctx.backend.upsert;
+    const BackendError = phone.ctx.__get("BackendError");
+    phone.ctx.backend.upsert = async (table, row) => {
+      if (table === "invoices" && row.invoice_number === 17 && !row.deleted_at) {
+        throw new BackendError("duplicate-invoice-number", "still taken");
+      }
+      return realUpsert(table, row);
+    };
+    addInvoice(phone, 17, { exported: true });
+    let requested = true;
+    let cycles = 0;
+    phone.ctx.scheduleSync = () => {
+      requested = true;
+    };
+    while (requested && cycles < 10) {
+      requested = false;
+      cycles++;
+      await phone.sync();
+    }
+    assert.ok(cycles < 10, `sync kept asking for another cycle (${cycles})`);
+    assert.equal(phone.queue().length, 0);
+    assert.equal(phone.get("syncConflicts").filter((c) => c.table === "invoices").length, 1);
+  });
 }
 
 module.exports = { defineSyncScenarios };

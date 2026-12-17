@@ -46,7 +46,8 @@
 // v19: phones share a real PDF (pdf-export.js, index.html) — adds the
 // vendored html2canvas and jsPDF builds, loaded on first share.
 // v21: Create Invoice button moved to the Invoices tab (index.html).
-const CACHE_NAME = "worklogpro-shell-v21";
+// v22: sync.js stops re-queueing a flagged invoice the server still refuses.
+const CACHE_NAME = "worklogpro-shell-v22";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
