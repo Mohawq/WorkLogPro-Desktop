@@ -727,16 +727,39 @@
           <div
             class="p-6 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4"
           >
-            <div>
-              <h2 class="text-lg font-bold text-slate-800">
-                Time Card History
-              </h2>
-              <p class="text-xs text-slate-400">
-                Logged work shifts and break records
-              </p>
-            </div>
+            <button
+              type="button"
+              id="logsHistoryToggle"
+              onclick="toggleLogsHistory()"
+              aria-expanded="true"
+              aria-controls="logsHistoryBody"
+              class="w-full flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <div>
+                <h2 class="text-lg font-bold text-slate-800">
+                  Time Card History
+                  <span
+                    id="logsHistoryCount"
+                    class="ml-2 align-middle text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5"
+                  ></span>
+                </h2>
+                <p class="text-xs text-slate-400">
+                  Logged work shifts and break records
+                </p>
+              </div>
+              <span
+                class="flex items-center gap-2 text-xs font-semibold text-slate-500 shrink-0"
+              >
+                <span id="logsHistoryToggleLabel">Hide</span>
+                <i
+                  id="logsHistoryChevron"
+                  class="fa-solid fa-chevron-up transition-transform"
+                ></i>
+              </span>
+            </button>
           </div>
 
+          <div id="logsHistoryBody">
           <div class="overflow-x-auto">
             <table class="w-full text-left text-sm text-slate-600">
               <thead
@@ -766,6 +789,7 @@
             <p class="text-xs text-slate-400 mt-1">
               Clock in above or add a manual entry to get started.
             </p>
+          </div>
           </div>
         </div>
 
@@ -1632,6 +1656,61 @@
          Electron API) directly; they call window.platformAdapter instead.
          window.invoiceAPI itself comes from preload.js via contextBridge. -->
     <script>
+      // Collapsible Time Card History (desktop shell only, UI state only).
+      // The open/closed choice is remembered in its own localStorage key,
+      // like ONBOARDING_DISMISSED_KEY: never part of wt_state, never synced,
+      // so no schema bump. core/ui.js keeps rendering into #logsTableBody /
+      // #emptyState unchanged; this only shows or hides their wrapper.
+      const LOGS_HISTORY_COLLAPSED_KEY = "wt_ui_logs_history_collapsed";
+
+      function applyLogsHistoryCollapsed(collapsed) {
+        const body = document.getElementById("logsHistoryBody");
+        const btn = document.getElementById("logsHistoryToggle");
+        const label = document.getElementById("logsHistoryToggleLabel");
+        const chevron = document.getElementById("logsHistoryChevron");
+        if (!body || !btn) return;
+        body.classList.toggle("hidden", collapsed);
+        btn.setAttribute("aria-expanded", String(!collapsed));
+        if (label) label.textContent = collapsed ? "Show" : "Hide";
+        if (chevron) chevron.classList.toggle("rotate-180", collapsed);
+      }
+
+      function toggleLogsHistory() {
+        const collapsed = !document
+          .getElementById("logsHistoryBody")
+          .classList.contains("hidden");
+        try {
+          localStorage.setItem(LOGS_HISTORY_COLLAPSED_KEY, collapsed ? "1" : "0");
+        } catch (e) {
+          // Storage full: still toggle for this session.
+        }
+        applyLogsHistoryCollapsed(collapsed);
+      }
+
+      function updateLogsHistoryCount() {
+        const tbody = document.getElementById("logsTableBody");
+        const badge = document.getElementById("logsHistoryCount");
+        if (!tbody || !badge) return;
+        const n = tbody.children.length;
+        badge.textContent = n === 1 ? "1 entry" : n + " entries";
+        badge.classList.toggle("hidden", n === 0);
+      }
+
+      document.addEventListener("DOMContentLoaded", () => {
+        let collapsed = false;
+        try {
+          collapsed = localStorage.getItem(LOGS_HISTORY_COLLAPSED_KEY) === "1";
+        } catch (e) {}
+        applyLogsHistoryCollapsed(collapsed);
+        const tbody = document.getElementById("logsTableBody");
+        if (tbody) {
+          new MutationObserver(updateLogsHistoryCount).observe(tbody, {
+            childList: true,
+          });
+          updateLogsHistoryCount();
+        }
+      });
+
       window.platformAdapter = {
         exportPDF: (html, suggestedFileName) =>
           window.invoiceAPI.exportPDF(html, suggestedFileName),
