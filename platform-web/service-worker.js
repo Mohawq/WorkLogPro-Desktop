@@ -40,7 +40,9 @@
 // instead of isSupabaseConfigured(); backend-supabase.js comment.
 // v16: two sync fixes — sync-queue.js (removePendingOpIfUnchanged) and
 // sync.js (re-queue the running shift once a server blocker is gone).
-const CACHE_NAME = "worklogpro-shell-v16";
+// v17: Create Invoice hides already-invoiced items — invoicing.js and ui.js
+// changed.
+const CACHE_NAME = "worklogpro-shell-v17";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
