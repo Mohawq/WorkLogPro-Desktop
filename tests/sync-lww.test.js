@@ -242,20 +242,20 @@ test("double clock-in: the newer running shift wins, the older is held as a conf
   assert.equal(c[0].verified, false, "verified against the server before anything is deleted");
 });
 
-test("shift push params always include p_hourly_rate (avoids the PGRST203 overload ambiguity)", () => {
+test("shift push rows always include hourly_rate (the adapter sends it as p_hourly_rate; avoids the PGRST203 overload ambiguity)", () => {
   const h = setup();
   const active = h.call("shiftToParams", {
     syncId: "s", projectId: "pA", startTime: T0, totalBreakMs: 0, updatedAt: T0,
   });
-  assert.ok("p_hourly_rate" in active);
-  assert.equal(active.p_hourly_rate, null);
+  assert.ok("hourly_rate" in active);
+  assert.equal(active.hourly_rate, null);
   assert.equal(Object.keys(active).length, 12);
   const done = h.call("shiftToParams", {
     syncId: "s", projectId: "pA", startTimeISO: iso(T0), endTimeISO: iso(T0 + HOUR),
     breakMs: 0, hourlyRate: 18, updatedAt: T0,
   });
-  assert.equal(done.p_hourly_rate, 18);
-  assert.equal(done.p_project_id, "proj-A");
+  assert.equal(done.hourly_rate, 18);
+  assert.equal(done.project_id, "proj-A");
 });
 
 // ---------------------------------------------------------------------
