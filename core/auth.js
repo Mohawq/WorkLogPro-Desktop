@@ -1,11 +1,10 @@
-// core/auth.js — thin wrappers over Supabase auth, so ui.js (and the
-// settings UI in each shell) can react to sign-in/sign-out without
-// importing the Supabase client directly. Like sync.js, this is allowed to
-// reference the global `supabase` object: the Supabase JS client behaves
-// identically in the Electron renderer and a browser, so per CLAUDE.md
-// section 4A this is NOT platform-specific behavior and doesn't need
-// window.platformAdapter — only genuinely platform-different capabilities
-// (PDF export, filesystem) go through that boundary.
+// core/auth.js — thin wrappers over window.backend.auth (see
+// core/backend-supabase.js), so ui.js and the settings UI in each shell can
+// react to sign-in/sign-out without knowing which server is behind it.
+// Since phase 2 of the backend adapter work, nothing here touches the
+// Supabase client directly. The backend is the same in the Electron
+// renderer and a browser, so it's a core/ file, not a
+// window.platformAdapter capability (CLAUDE.md section 4A).
 
 // Password is the only sign-in method — magic link was removed (see
 // CLAUDE.md section 4L for why: an installed iOS home-screen PWA has a
@@ -14,73 +13,49 @@
 // never reached the installed app. Password auth completes entirely
 // in-process with no redirect, so it works everywhere magic link
 // couldn't, including there.
+// Every call below goes through window.backend (core/backend-supabase.js
+// today), never the Supabase client directly. Supabase-specific details
+// (the anti-enumeration identities check, raw event names) live there.
+//
+// -> { needsConfirmation, user: { userId, email } | null }
 async function signUpWithPassword(email, password) {
-  const client = initSupabaseClient();
-  if (!client) throw new Error("Supabase isn't configured yet.");
-  const { data, error } = await client.auth.signUp({ email, password });
-  if (error) throw error;
-
-  // Supabase's anti-enumeration behavior: signing up again with an email
-  // that already has a CONFIRMED account returns success with no error at
-  // all (deliberately, so a signup form can't be used to probe which
-  // emails are registered) — but with an empty identities array instead
-  // of a new identity. This is the only way to tell "already registered"
-  // apart from a genuine new signup needing confirmation.
-  if (
-    data.user &&
-    Array.isArray(data.user.identities) &&
-    data.user.identities.length === 0
-  ) {
-    throw new Error("An account with this email already exists.");
+  if (!window.backend || !window.backend.isConfigured()) {
+    throw new Error("Cloud sync isn't configured yet.");
   }
-
-  // Whether a session comes back immediately depends on the Supabase
-  // dashboard's "Confirm email" setting, not anything this code controls
-  // — self-adapts to either: no session means confirmation is required
-  // before this account can sign in; a session means it's already
-  // active, and onAuthStateChange's SIGNED_IN handler (see initAuthUI())
-  // takes over exactly like any other sign-in.
-  return { needsConfirmation: !data.session, user: data.user };
+  // Whether a session comes back immediately depends on the server's
+  // "Confirm email" setting — needsConfirmation self-adapts to either; a
+  // confirmed-immediately signup is picked up by onAuthStateChange's
+  // "signed-in" handler (see initAuthUI()) like any other sign-in.
+  return window.backend.auth.signUp(email, password);
 }
 
 async function signInWithPassword(email, password) {
-  const client = initSupabaseClient();
-  if (!client) throw new Error("Supabase isn't configured yet.");
-  const { error } = await client.auth.signInWithPassword({ email, password });
-  if (error) throw error;
+  if (!window.backend || !window.backend.isConfigured()) {
+    throw new Error("Cloud sync isn't configured yet.");
+  }
+  await window.backend.auth.signIn(email, password);
 }
 
+// -> { userId, email } | null
 async function getSession() {
-  const client = initSupabaseClient();
-  if (!client) return null;
-  const {
-    data: { session },
-  } = await client.auth.getSession();
-  return session;
+  if (!window.backend) return null;
+  return window.backend.auth.getSession();
 }
 
-// callback(session, event) — event is the raw Supabase auth event name
-// (SIGNED_IN, TOKEN_REFRESHED, SIGNED_OUT, ...), passed through so callers
-// can distinguish a genuine new sign-in from a token refresh on an
-// already-active session. Session stays the first argument for backward
-// compatibility with the original (session-only) call signature.
+// callback(session, event) — event is "signed-in" | "signed-out" |
+// "refreshed" | "other", so callers can tell a genuine new sign-in from a
+// token refresh on an already-active session.
 function onAuthStateChange(callback) {
-  const client = initSupabaseClient();
-  if (!client) return { unsubscribe() {} };
-  const {
-    data: { subscription },
-  } = client.auth.onAuthStateChange((event, session) => callback(session, event));
-  return subscription;
+  if (!window.backend) return { unsubscribe() {} };
+  return window.backend.auth.onChange(callback);
 }
 
 async function signOut() {
-  const client = initSupabaseClient();
-  if (!client) return;
+  if (!window.backend) return;
   if (typeof stopRealtime === "function") stopRealtime();
-  const { error } = await client.auth.signOut();
-  if (error) throw error;
+  await window.backend.auth.signOut();
   // Ops queued under this account must not silently push under whatever
-  // account signs in next on this device (auth.uid() is stamped
+  // account signs in next on this device (the owner is stamped
   // server-side at push time, not by the client) — see core/sync.js's
   // header comment on this being a deliberate addition beyond the
   // original mutation-site list.
@@ -134,7 +109,7 @@ async function initAuthUI() {
       return;
     }
 
-    if (event === "SIGNED_IN") {
+    if (event === "signed-in") {
       // Reconciliation is a one-time pass per sign-in, not something to
       // repeat on every auth event (e.g. TOKEN_REFRESHED fires on an
       // already-active session and shouldn't re-run this).
@@ -347,7 +322,7 @@ function renderAuthSettings() {
   if (signedIn) {
     const emailEl = document.getElementById("authUserEmail");
     if (emailEl) {
-      emailEl.textContent = _lastKnownSession.user.email || "Signed in";
+      emailEl.textContent = _lastKnownSession.email || "Signed in";
     }
   }
   renderSyncStatus();
