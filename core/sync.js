@@ -1,8 +1,11 @@
-// core/sync.js — the only file (with core/auth.js and core/backend-supabase.js)
-// that uses the Supabase client, and the only file that talks to the
-// network for sync. core/sync-queue.js knows nothing about
-// Supabase; this file reads its queue and pushes/pulls against the tables
-// and RPC functions defined in migrations/001_worklogpro_schema.sql and
+// core/sync.js — push/pull/realtime sync logic. Since backend-adapter
+// phase 3 it never touches the Supabase client: every server call goes
+// through window.backend (core/backend-supabase.js today), and server
+// errors arrive as BackendError kinds, not Postgres/PostgREST codes. Rows
+// in and out are the snake_case wire rows of the backend contract.
+// core/sync-queue.js knows nothing about the server; this file reads its
+// queue and pushes/pulls against the tables and upserts defined in
+// migrations/001_worklogpro_schema.sql and
 // migrations/002_worklogpro_sync_rpc.sql — treated here as a fixed,
 // already-applied contract, not re-derived.
 //
@@ -27,12 +30,16 @@
 //      nowhere to go server-side at all and simply stays device-local — see
 //      applyExpenseRow's comment.
 
-// SUPABASE_URL/SUPABASE_ANON_KEY, isSupabaseConfigured() and
-// initSupabaseClient() now live in core/backend-supabase.js (loaded just
-// before this file), which owns the single Supabase client. Same global
-// names, so every call below works unchanged. See that file's header for
-// the backend contract and the plan to route all calls through
-// window.backend.
+// The backend (window.backend, defined in core/backend-supabase.js, loaded
+// just before this file) owns the server connection. See that file's
+// header for the server contract any backend must meet.
+function backendReady() {
+  return !!(
+    typeof window !== "undefined" &&
+    window.backend &&
+    window.backend.isConfigured()
+  );
+}
 
 function msToISO(ms) {
   if (ms === null || ms === undefined) return null;
@@ -103,12 +110,12 @@ function expenseDateToISO(localeDateStr) {
 
 function projectToParams(record) {
   return {
-    p_id: record.syncId,
-    p_name: record.name,
-    p_hourly_rate: Number(record.hourlyRate) || 0,
-    p_created_at: record.createdAt || null,
-    p_updated_at: msToISO(record.updatedAt),
-    p_deleted_at: record.deletedAt ? msToISO(record.deletedAt) : null,
+    id: record.syncId,
+    name: record.name,
+    hourly_rate: Number(record.hourlyRate) || 0,
+    created_at: record.createdAt || null,
+    updated_at: msToISO(record.updatedAt),
+    deleted_at: record.deletedAt ? msToISO(record.deletedAt) : null,
   };
 }
 
@@ -148,27 +155,27 @@ function applyProjectRow(row) {
 function shiftToParams(record) {
   const isActive = record.startTimeISO === undefined;
   return {
-    p_id: record.syncId,
-    p_project_id: projectSyncIdForPush(record),
-    p_status: isActive ? "active" : "completed",
-    p_clock_in: isActive ? msToISO(record.startTime) : record.startTimeISO,
-    p_clock_out: isActive ? null : record.endTimeISO,
-    p_break_start:
+    id: record.syncId,
+    project_id: projectSyncIdForPush(record),
+    status: isActive ? "active" : "completed",
+    clock_in: isActive ? msToISO(record.startTime) : record.startTimeISO,
+    clock_out: isActive ? null : record.endTimeISO,
+    break_start:
       isActive && record.breakStart ? msToISO(record.breakStart) : null,
-    p_total_break_ms: isActive
+    total_break_ms: isActive
       ? Number(record.totalBreakMs) || 0
       : Number(record.breakMs) || 0,
-    p_notes: record.notes || null,
-    p_created_at: isActive ? msToISO(record.startTime) : record.startTimeISO,
-    p_updated_at: msToISO(record.updatedAt),
-    p_deleted_at: record.deletedAt ? msToISO(record.deletedAt) : null,
+    notes: record.notes || null,
+    created_at: isActive ? msToISO(record.startTime) : record.startTimeISO,
+    updated_at: msToISO(record.updatedAt),
+    deleted_at: record.deletedAt ? msToISO(record.deletedAt) : null,
     // The rate a completed shift was actually billed at, preserved as its
     // own column rather than re-derived from the project's rate at pull
     // time (see applyShiftRow()'s comment for why that silently corrupted
     // history whenever a rate ever changed). Not meaningful for an
     // in-progress shift — clockOut() reuses this same syncId for the
     // completed row, which pushes the real rate right after.
-    p_hourly_rate: isActive ? null : Number(record.hourlyRate) || 0,
+    hourly_rate: isActive ? null : Number(record.hourlyRate) || 0,
   };
 }
 
@@ -480,14 +487,14 @@ function applyShiftRowCore(row, rowUpdated) {
 
 function expenseToParams(record) {
   return {
-    p_id: record.syncId,
-    p_project_id: projectSyncIdForPush(record),
-    p_amount: Number(record.amount) || 0,
-    p_description: record.title || null,
-    p_expense_date: expenseDateToISO(record.date),
-    p_created_at: null,
-    p_updated_at: msToISO(record.updatedAt),
-    p_deleted_at: record.deletedAt ? msToISO(record.deletedAt) : null,
+    id: record.syncId,
+    project_id: projectSyncIdForPush(record),
+    amount: Number(record.amount) || 0,
+    description: record.title || null,
+    expense_date: expenseDateToISO(record.date),
+    created_at: null,
+    updated_at: msToISO(record.updatedAt),
+    deleted_at: record.deletedAt ? msToISO(record.deletedAt) : null,
   };
 }
 
@@ -531,16 +538,16 @@ function applyExpenseRow(row) {
 
 function invoiceToParams(record) {
   return {
-    p_id: record.syncId,
-    p_project_id: projectSyncIdForPush(record),
-    p_invoice_number: parseInt(record.invoiceNumber, 10) || 0,
-    p_language: record.language || "en",
-    p_discount: Number(record.discount) || 0,
-    p_include_signature: !!record.includeSignature,
+    id: record.syncId,
+    project_id: projectSyncIdForPush(record),
+    invoice_number: parseInt(record.invoiceNumber, 10) || 0,
+    language: record.language || "en",
+    discount: Number(record.discount) || 0,
+    include_signature: !!record.includeSignature,
     // invoices has no clientDetails/dateIssued/businessName columns — see
     // this file's header comment. Folded into the existing line_items
     // jsonb column instead of losing them on every sync.
-    p_line_items: {
+    line_items: {
       meta: {
         clientDetails: record.clientDetails || "",
         dateIssued: record.dateIssued || "",
@@ -570,15 +577,15 @@ function invoiceToParams(record) {
       },
       items: record.lineItems || [],
     },
-    p_created_at: record.createdAt || null,
-    p_updated_at: msToISO(record.updatedAt),
-    p_deleted_at: record.deletedAt ? msToISO(record.deletedAt) : null,
+    created_at: record.createdAt || null,
+    updated_at: msToISO(record.updatedAt),
+    deleted_at: record.deletedAt ? msToISO(record.deletedAt) : null,
     // Migration 007's parameter. Sent ONLY when the user chose "Keep both
     // numbers" for this invoice: before 007 is applied the RPC has no such
     // parameter, and always sending it would break every invoice push
     // (PostgREST PGRST202). Omitted, 007's upsert_invoice keeps the stored
     // value (coalesce), so it's never cleared by accident either.
-    ...(record.allowDuplicateNumber ? { p_allow_duplicate_number: true } : {}),
+    ...(record.allowDuplicateNumber ? { allow_duplicate_number: true } : {}),
   };
 }
 
@@ -772,7 +779,7 @@ function prunePendingDeletions() {
 // move — those fall through to the normal push, which is where a genuine
 // same-number collision from two offline devices surfaces (see A3 in
 // pushOneOp() below).
-async function reconcileInvoiceNumberIfNeeded(client, op) {
+async function reconcileInvoiceNumberIfNeeded(op) {
   const liveIdx = invoices.findIndex((inv) => inv.id === op.record.id);
   const liveRecord = liveIdx !== -1 ? invoices[liveIdx] : op.record;
 
@@ -780,15 +787,10 @@ async function reconcileInvoiceNumberIfNeeded(client, op) {
     return;
   }
 
-  const { data, error } = await client.rpc("get_next_invoice_number");
-  if (error || data === null || data === undefined) {
-    // Leave it as a local number for now — better to retry the whole op
-    // next cycle than push under a number that was never actually
-    // reconciled.
-    throw error || new Error("get_next_invoice_number returned no value");
-  }
-
-  const newNumber = String(data);
+  // Throws on any failure: leave it as a local number for now — better to
+  // retry the whole op next cycle than push under a number that was never
+  // actually reconciled.
+  const newNumber = String(await window.backend.nextInvoiceNumber());
   if (liveIdx !== -1) {
     invoices[liveIdx].invoiceNumber = newNumber;
     invoices[liveIdx].numberSource = "server";
@@ -875,22 +877,17 @@ function keepBothInvoiceNumbers(id) {
   return true;
 }
 
-async function pushOneOp(client, op) {
+async function pushOneOp(op) {
   const { table, record } = op;
 
   if (table === "user_settings") {
-    const { data, error } = await client.rpc("upsert_user_settings", {
-      p_business_name: record.businessName || null,
-      p_signature_image: record.signatureImage || null,
-      p_updated_at: msToISO(record.updatedAt),
+    const res = await window.backend.upsertUserSettings({
+      business_name: record.businessName || null,
+      signature_image: record.signatureImage || null,
+      updated_at: msToISO(record.updatedAt),
     });
-    if (error) throw error;
-    if (!data || data.length === 0) {
-      const { data: row, error: fetchErr } = await client
-        .from("user_settings")
-        .select("*")
-        .maybeSingle();
-      if (fetchErr) throw fetchErr;
+    if (!res.applied) {
+      const row = await window.backend.getUserSettings();
       if (row) applyUserSettingsRow(row);
       return "adopted-server";
     }
@@ -939,43 +936,45 @@ async function pushOneOp(client, op) {
   // op.record — the same object) may come out of this with a corrected,
   // server-assigned invoiceNumber before the push below builds its params.
   if (table === "invoices") {
-    await reconcileInvoiceNumberIfNeeded(client, op);
+    await reconcileInvoiceNumberIfNeeded(op);
   }
 
   const config = TABLE_SYNC_CONFIG[table];
-  const params = config.toParams(record);
+  const row = config.toParams(record);
 
-  const { data, error } = await client.rpc(config.rpcName, params);
-
-  if (error) {
+  let res;
+  try {
+    res = await window.backend.upsert(table, row);
+  } catch (err) {
     // "Keep both numbers" was chosen, but migration 007 isn't applied yet,
-    // so upsert_invoice has no p_allow_duplicate_number parameter
-    // (PostgREST PGRST202). Keep the op queued without blocking the others.
-    // It pushes on its own once 007 is in, and the pending count stays honest.
+    // so the server's invoice upsert has no allow_duplicate_number field
+    // ("unsupported-field"; PostgREST PGRST202 on Supabase). Keep the op
+    // queued without blocking the others. It pushes on its own once 007
+    // is in, and the pending count stays honest.
     if (
       table === "invoices" &&
       record.allowDuplicateNumber &&
-      (error.code === "PGRST202" ||
-        /allow_duplicate_number/.test(String(error.message || "")))
+      err &&
+      err.kind === "unsupported-field"
     ) {
       warnMissingMigration007Once(record);
       return "deferred";
     }
     // A3 — a genuine invoice-number collision, not a stale-write LWW case:
-    // two different invoice ids (different p_id -> ON CONFLICT (id) never
-    // even triggers) landed on the same invoice_number from two offline
-    // devices, and the separate invoices_user_number_idx unique constraint
-    // rejects the second one to arrive with a real Postgres error
-    // (SQLSTATE 23505), not an empty RPC result. This can only happen to
-    // an ALREADY-exported invoice — reconcileInvoiceNumberIfNeeded() above
-    // already renumbers anything still local+unexported before it gets
-    // here, so a 23505 past that point means the number was already
-    // handed to a client and must never be silently changed or retried.
-    if (table === "invoices" && error.code === "23505") {
-      // Dedup: this same 23505 can legitimately be re-hit (e.g. the user
-      // manually re-triggers a push some other way while the conflict is
-      // still unresolved) without it being a new distinct conflict —
-      // don't append a second notification for the same invoice.
+    // two different invoice ids landed on the same invoice_number from two
+    // offline devices, and the server's per-user unique number rule
+    // rejects the second one to arrive ("duplicate-invoice-number";
+    // Postgres 23505 on Supabase), not an empty upsert result. This can
+    // only happen to an ALREADY-exported invoice —
+    // reconcileInvoiceNumberIfNeeded() above already renumbers anything
+    // still local+unexported before it gets here, so a collision past that
+    // point means the number was already handed to a client and must
+    // never be silently changed or retried.
+    if (err && err.kind === "duplicate-invoice-number") {
+      // Dedup: this same collision can legitimately be re-hit (e.g. the
+      // user manually re-triggers a push some other way while the
+      // conflict is still unresolved) without it being a new distinct
+      // conflict — don't append a second notification for the same invoice.
       if (!hasSyncConflict("invoices", record.id)) {
         syncConflicts.push({
           table: "invoices",
@@ -987,29 +986,25 @@ async function pushOneOp(client, op) {
       }
       return "conflict"; // caller removes the op from the queue; record itself is left untouched
     }
-    // The server's one-active-shift-per-user unique index rejected this
-    // active shift: another active row is in the way. Retrying can never
-    // succeed until that row goes, and the old behavior (throw -> break)
-    // also blocked every op queued behind it — for 11 days, in the
-    // 2026-12-02 incident. Surface it once and move on.
-    if (table === "shifts" && error.code === "23505") {
-      await recordServerActiveShiftConflict(client, record);
+    // The server's one-active-shift-per-user rule rejected this active
+    // shift ("active-shift-exists"; 23505 on Supabase): another active row
+    // is in the way. Retrying can never succeed until that row goes, and
+    // the old behavior (throw -> break) also blocked every op queued
+    // behind it — for 11 days, in the 2026-12-02 incident. Surface it
+    // once and move on.
+    if (err && err.kind === "active-shift-exists") {
+      await recordServerActiveShiftConflict(record);
       return "conflict";
     }
-    throw error;
+    throw err;
   }
 
-  if (!data || data.length === 0) {
-    // The RPC's WHERE guard rejected this write (ON CONFLICT DO NOTHING) —
-    // the server has something newer than what we just sent. Adopt it
-    // locally instead of retrying the same stale push forever.
-    const { data: row, error: fetchErr } = await client
-      .from(table)
-      .select("*")
-      .eq("id", record.syncId)
-      .maybeSingle();
-    if (fetchErr) throw fetchErr;
-    if (row) applyRemoteRow(table, row);
+  if (!res.applied) {
+    // The server's LWW guard rejected this write — it has something newer
+    // than what we just sent. Adopt it locally instead of retrying the
+    // same stale push forever.
+    const serverRow = await window.backend.getRow(table, record.syncId);
+    if (serverRow) applyRemoteRow(table, serverRow);
     return "adopted-server";
   }
 
@@ -1022,9 +1017,7 @@ async function pushOneOp(client, op) {
 // the "Sync issue — retrying" status).
 async function pushPendingOps() {
   const result = { changed: false, failed: false };
-  if (!isSupabaseConfigured()) return result;
-  const client = initSupabaseClient();
-  if (!client) return result;
+  if (!backendReady()) return result;
 
   const ops = await getAllPendingOps();
   if (ops.length === 0) {
@@ -1043,7 +1036,7 @@ async function pushPendingOps() {
   let anyApplied = false;
   for (const op of ordered) {
     try {
-      const outcome = await pushOneOp(client, op);
+      const outcome = await pushOneOp(op);
       // Left queued on purpose, and NOT a failure: skipping it (rather
       // than break) keeps one unresolvable record from blocking every op
       // queued behind it.
@@ -1104,71 +1097,34 @@ function applyUserSettingsRow(row) {
   return true;
 }
 
-async function pullUserSettingsRow(client) {
-  const { data, error } = await client
-    .from("user_settings")
-    .select("*")
-    .maybeSingle();
-  if (error) throw error;
-  return applyUserSettingsRow(data);
+async function pullUserSettingsRow() {
+  return applyUserSettingsRow(await window.backend.getUserSettings());
 }
 
 // Why the cursor needs more than `updated_at > syncCursor`: updated_at is
 // CLIENT-supplied at edit time (required for LWW), so it says when a
-// record was edited, not when it reached the server. A row pushed late
-// (offline, or the old 5-minute push delay) or by a device whose clock
-// runs a few seconds behind can arrive with an updated_at OLDER than a
-// cursor this device already advanced past — and a strict `>` filter
-// then skips it forever. That was a real cause of "the other device's
-// clock-in never shows up."
-//
-// Preferred fix: a server-maintained `server_updated_at` column (set by a
-// trigger on every insert/update — see migrations/005_realtime_sync.sql),
-// which orders rows by arrival at the server. Until that column exists,
-// fall back to updated_at with a generous overlap window. Detected per
-// session by the column-not-found error (SQLSTATE 42703), so this works
-// before and after the migration is applied with no code change. A small
-// overlap is kept in server mode too, for two transactions committing out
-// of order. Re-pulled rows are harmless: applyRemoteRow()'s LWW guard
-// turns them into no-ops.
-let _serverCursorColumnAvailable = null; // null = not probed yet this session
-const SERVER_CURSOR_OVERLAP_MS = 60 * 1000;
-const FALLBACK_CURSOR_OVERLAP_MS = 15 * 60 * 1000;
-
-async function fetchChangedRows(client, table) {
-  if (_serverCursorColumnAvailable !== false) {
-    const since = syncCursor ? syncCursor - SERVER_CURSOR_OVERLAP_MS : 0;
-    const { data, error } = await client
-      .from(table)
-      .select("*")
-      .gt("server_updated_at", msToISO(since));
-    if (!error) {
-      _serverCursorColumnAvailable = true;
-      return { rows: data || [], cursorField: "server_updated_at" };
-    }
-    if (error.code !== "42703") throw error;
-    _serverCursorColumnAvailable = false;
-  }
-  const since = syncCursor ? syncCursor - FALLBACK_CURSOR_OVERLAP_MS : 0;
-  const { data, error } = await client
-    .from(table)
-    .select("*")
-    .gt("updated_at", msToISO(since));
-  if (error) throw error;
-  return { rows: data || [], cursorField: "updated_at" };
-}
+// record was edited, not when it reached the server. A row pushed late,
+// or by a device whose clock runs behind, can arrive with an updated_at
+// OLDER than a cursor this device already advanced past — a strict `>`
+// filter then skips it forever (a real cause of "the other device's
+// clock-in never shows up"). The backend's listChangedSince() handles
+// that: it prefers a server-set arrival column (server_updated_at,
+// migration 005) and applies an overlap window, and tells us via
+// cursorField which row field to advance the cursor from. Re-pulled rows
+// are harmless: applyRemoteRow()'s LWW guard turns them into no-ops.
 
 // Resolves true if any row actually changed local state.
 async function pullChanges() {
-  if (!isSupabaseConfigured()) return false;
-  const client = initSupabaseClient();
-  if (!client) return false;
+  if (!backendReady()) return false;
 
   let maxSeen = syncCursor || 0;
   let changed = false;
 
   for (const table of ["projects", "shifts", "expenses", "invoices"]) {
-    const { rows, cursorField } = await fetchChangedRows(client, table);
+    const { rows, cursorField } = await window.backend.listChangedSince(
+      table,
+      syncCursor,
+    );
     // Oldest edit first, so a shift's completion (older) is applied before
     // a newer clock-in on the same account — otherwise the newer active
     // row could be mistaken for a second simultaneous clock-in while the
@@ -1184,7 +1140,7 @@ async function pullChanges() {
       });
   }
 
-  if (await pullUserSettingsRow(client)) changed = true;
+  if (await pullUserSettingsRow()) changed = true;
 
   syncCursor = maxSeen;
   persistState();
@@ -1195,7 +1151,7 @@ async function pullChanges() {
 // Looks up each unverified losing shift's CURRENT server state before
 // acting, so an out-of-order delivery never destroys a real record.
 // Resolves true if local state changed.
-async function verifyShiftConflicts(client) {
+async function verifyShiftConflicts() {
   const pending = syncConflicts.filter(
     (c) => c.table === "shifts" && !c.verified,
   );
@@ -1211,12 +1167,7 @@ async function verifyShiftConflicts(client) {
       continue;
     }
 
-    const { data: row, error } = await client
-      .from("shifts")
-      .select("*")
-      .eq("id", c.id)
-      .maybeSingle();
-    if (error) throw error;
+    const row = await window.backend.getRow("shifts", c.id);
 
     if (row && (row.deleted_at || row.status !== "active")) {
       // Not a real double clock-in: that shift had already been clocked
@@ -1373,14 +1324,10 @@ function discardStaleShift(conflictId) {
 // left untouched. otherId/other describe the blocking row, if the server
 // will show it (null if the blocker isn't visible as an active,
 // non-deleted row — e.g. the index also counts soft-deleted rows).
-async function recordServerActiveShiftConflict(client, record) {
+async function recordServerActiveShiftConflict(record) {
   let other = null;
   try {
-    const { data } = await client
-      .from("shifts")
-      .select("*")
-      .eq("status", "active")
-      .is("deleted_at", null);
+    const data = await window.backend.listActiveShifts();
     other =
       (data || [])
         .filter((r) => r.id !== record.syncId)
@@ -1450,14 +1397,11 @@ function discardServerActiveShift(conflictId) {
 // core/auth.js's initAuthUI()), not on every sync cycle; pullChanges()'s
 // cursor already handles the steady-state case on its own.
 async function reconcileLocalWithServer() {
-  if (!isSupabaseConfigured()) return;
-  const client = initSupabaseClient();
-  if (!client) return;
+  if (!backendReady()) return;
 
   try {
     for (const table of ["projects", "shifts", "expenses", "invoices"]) {
-      const { data, error } = await client.from(table).select("id, updated_at");
-      if (error) throw error;
+      const data = await window.backend.listIdsAndTimestamps(table);
 
       const remoteMap = new Map(
         (data || []).map((row) => [row.id, getMsTimestamp(row.updated_at)]),
@@ -1583,7 +1527,7 @@ function closePickerIfShiftAdopted(prevShiftSyncId) {
 }
 
 async function runSyncCycleOnce() {
-  if (!isSupabaseConfigured() || typeof getSession !== "function") return;
+  if (!backendReady() || typeof getSession !== "function") return;
   // Offline: don't even try — ops stay queued in IndexedDB and the
   // 'online' listener below starts a cycle the moment the network is back.
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -1600,8 +1544,7 @@ async function runSyncCycleOnce() {
     const prevShiftSyncId = currentShift ? currentShift.syncId : null;
     const pushResult = await pushPendingOps();
     const pulled = await pullChanges();
-    const client = initSupabaseClient();
-    const resolved = client ? await verifyShiftConflicts(client) : false;
+    const resolved = await verifyShiftConflicts();
     if (prunePendingDeletions()) persistState();
     if (pushResult.changed || pulled || resolved) {
       closePickerIfShiftAdopted(prevShiftSyncId);
@@ -1675,7 +1618,7 @@ const SCHEDULE_SYNC_DEBOUNCE_MS = 400;
 let _scheduleSyncTimer = null;
 
 function scheduleSync(delayMs) {
-  if (!isSupabaseConfigured()) return;
+  if (!backendReady()) return;
   refreshPendingOpCount(); // fire-and-forget: status shows "N pending" right away
   if (_scheduleSyncTimer) clearTimeout(_scheduleSyncTimer);
   _scheduleSyncTimer = setTimeout(
@@ -1716,15 +1659,11 @@ const REALTIME_TABLES = [
   "user_settings",
 ];
 const REALTIME_MAX_BACKOFF_MS = 30000;
-// How long teardown waits for the server to acknowledge an unsubscribe
-// before force-removing the channel locally (see teardownRealtimeChannel()).
-const REALTIME_TEARDOWN_TIMEOUT_MS = 5000;
-let _realtimeChannel = null;
-// Generation of _realtimeChannel (0 = none). Every new channel gets
-// ++_realtimeGen, and that number is in its topic name and in its subscribe
-// callback, so callbacks from an older channel are ignored.
-let _realtimeGen = 0;
-let _realtimeChannelGen = 0;
+// The live subscription handle from window.backend.subscribe().
+let _realtimeHandle = null;
+// Identifies the current feed. Cleared/replaced on teardown, so callbacks
+// from a feed we already replaced are ignored.
+let _realtimeToken = null;
 let _realtimeUserId = null;
 let _realtimeWanted = false;
 let _realtimeRetryTimer = null;
@@ -1732,21 +1671,22 @@ let _realtimeBackoffMs = 0;
 // Serializes every (re)subscribe: startRealtime(), ensureRealtime(),
 // forceRealtimeResubscribe() and the retry timer all go through
 // requestRealtime(), so overlapping triggers (window focus + SIGNED_IN +
-// show-after-hidden all fire together) collapse into one pass.
+// show-after-hidden all fire together) collapse into one pass. Each pass
+// awaits the old feed's close() before opening a new one, so two channels
+// never coexist (the suspected cause of the 2026-12 desktop renderer
+// crashes — see backend-supabase.js's subscribe()).
 let _realtimeOp = null;
-// Set by a caller that needs a fresh channel even if the current one looks
-// live. Read (and cleared) by the in-flight pass at its decision point, so
-// a force request that arrives while a pass is already running is honored
-// by that same pass instead of starting a second one.
+// Set by a caller that needs a fresh feed even if the current one looks
+// healthy. Read (and cleared) by the in-flight pass at its decision point,
+// so a force request that arrives while a pass is already running is
+// honored by that same pass instead of starting a second one.
 let _realtimeForce = false;
 
-function handleRealtimeChange(table, payload) {
+// The backend only delivers inserted/updated rows: hard deletes (only ever
+// from the server's 7-day purge of rows already soft-deleted and synced)
+// are skipped there.
+function handleRealtimeChange(table, row) {
   try {
-    // Hard deletes only come from the server's 7-day pg_cron purge of
-    // rows that were already soft-deleted (and synced as such) — nothing
-    // to apply.
-    if (!payload || payload.eventType === "DELETE") return;
-    const row = payload.new;
     if (!row) return;
 
     const prevShiftSyncId = currentShift ? currentShift.syncId : null;
@@ -1780,85 +1720,16 @@ function handleRealtimeChange(table, payload) {
   }
 }
 
-// supabase-js 2.120.0 specifics this section depends on (checked against
-// the vendored build, vendor/supabase-js-2.120.0.min.js):
-// - client.channel(topic) returns the EXISTING channel object if one with
-//   that topic is still registered. A fixed topic name could therefore hand
-//   back a channel that's still leaving: new bindings pile onto it and
-//   subscribe() silently does nothing. Hence a unique topic per generation.
-// - removeChannel() waits for the server to acknowledge the unsubscribe
-//   and only tears down on "ok". The channel leaves client.getChannels()
-//   only when its close event fires. After a timeout or error it stays
-//   registered for good, so teardownRealtimeChannel() force-removes it.
-function countRealtimeBindings(channel) {
-  if (!channel || !channel.bindings) return 0;
-  return Object.values(channel.bindings).reduce(
-    (n, list) => n + (Array.isArray(list) ? list.length : 0),
-    0,
-  );
-}
-
-function getRealtimeChannelCount(client) {
-  try {
-    return client && typeof client.getChannels === "function"
-      ? client.getChannels().length
-      : -1;
-  } catch (err) {
-    return -1;
-  }
-}
-
-function forceRemoveRealtimeChannel(client, channel) {
-  // teardown() destroys the channel's pending pushes and bindings (its close
-  // handler included), but it doesn't take the channel out of the client's
-  // list, so remove it explicitly too.
-  try {
-    if (typeof channel.teardown === "function") channel.teardown();
-  } catch (err) {}
-  try {
-    const rt = client.realtime;
-    if (!rt) return;
-    if (typeof rt._remove === "function") {
-      rt._remove(channel); // filters by topic, which is unique per generation
-    } else if (Array.isArray(rt.channels)) {
-      rt.channels = rt.channels.filter((c) => c !== channel);
-    }
-  } catch (err) {}
-}
-
-// Removes the current channel and resolves once it's out of the client's
-// channel list: either the server acknowledged the unsubscribe within
-// REALTIME_TEARDOWN_TIMEOUT_MS, or it was force-removed locally.
+// Closes the current feed and resolves once the backend has fully removed
+// it (bounded by the adapter's own timeout). Never rejects.
 async function teardownRealtimeChannel() {
-  const channel = _realtimeChannel;
-  // Cleared first, so this channel's own CLOSED callback (fired by the
-  // unsubscribe below) is ignored as belonging to an old generation.
-  _realtimeChannel = null;
-  _realtimeChannelGen = 0;
-  if (!channel) return;
-  const client = initSupabaseClient();
-  if (!client) return;
-  let status;
+  const handle = _realtimeHandle;
+  _realtimeHandle = null;
+  _realtimeToken = null; // set first, so the old feed's status callbacks are ignored as stale
+  if (!handle) return;
   try {
-    status = await withTimeout(
-      () => client.removeChannel(channel),
-      REALTIME_TEARDOWN_TIMEOUT_MS,
-    );
-  } catch (err) {
-    status = "error";
-  }
-  let stillRegistered = true;
-  try {
-    stillRegistered = client.getChannels().includes(channel);
+    await handle.close();
   } catch (err) {}
-  if (status !== "ok" || stillRegistered) {
-    if (status !== "ok") {
-      console.warn(
-        `WorkLog Pro: realtime unsubscribe ${status === undefined ? "timed out" : status} — force-removing the channel.`,
-      );
-    }
-    forceRemoveRealtimeChannel(client, channel);
-  }
 }
 
 function scheduleRealtimeResubscribe() {
@@ -1873,8 +1744,8 @@ function scheduleRealtimeResubscribe() {
   }, _realtimeBackoffMs);
 }
 
-// The single entry point for creating a channel. Joins the in-flight pass
-// if there is one, otherwise starts one. Never rejects.
+// The single entry point for opening a feed. Joins the in-flight pass if
+// there is one, otherwise starts one. Never rejects.
 function requestRealtime(force) {
   if (force) _realtimeForce = true;
   if (_realtimeOp) return _realtimeOp;
@@ -1891,21 +1762,14 @@ function requestRealtime(force) {
 }
 
 async function runRealtimePass() {
-  if (!isSupabaseConfigured() || !_realtimeWanted) return;
-  const client = initSupabaseClient();
-  if (!client || typeof client.channel !== "function") return;
-  // Needs the raw Supabase session (user id + access token for the
-  // socket), not getSession()'s normalized { userId, email }. Temporary:
-  // phase 3 moves all of this into window.backend.subscribe().
+  if (!backendReady() || !_realtimeWanted) return;
   let session;
   try {
-    ({
-      data: { session },
-    } = await client.auth.getSession());
+    session = await getSession();
   } catch (err) {
     return;
   }
-  if (!session || !session.user || !_realtimeWanted) return;
+  if (!session || !session.userId || !_realtimeWanted) return;
 
   // Decision point: a force request made any time before here (including
   // while this pass was awaiting the session) is honored now.
@@ -1913,11 +1777,11 @@ async function runRealtimePass() {
   _realtimeForce = false;
   if (
     !force &&
-    _realtimeChannel &&
-    _realtimeUserId === session.user.id &&
-    (_realtimeChannel.state === "joined" || _realtimeChannel.state === "joining")
+    _realtimeHandle &&
+    _realtimeUserId === session.userId &&
+    (_realtimeHandle.isLive() || _realtimeHandle.isJoining())
   ) {
-    return; // already live for this user
+    return; // already live (or joining) for this user
   }
 
   if (_realtimeRetryTimer) {
@@ -1927,70 +1791,60 @@ async function runRealtimePass() {
   await teardownRealtimeChannel();
   if (!_realtimeWanted) return; // stopRealtime() ran during teardown
 
-  // postgres_changes are RLS-checked against the socket's JWT — make sure
-  // it's this session's token, not the anon key, before joining. (async
-  // in 2.120.0; its join payload is built from the token at subscribe time)
+  const token = {};
+  _realtimeToken = token;
+  let handle = null;
   try {
-    if (client.realtime && typeof client.realtime.setAuth === "function") {
-      await withTimeout(
-        () => Promise.resolve(client.realtime.setAuth(session.access_token)),
-        REALTIME_TEARDOWN_TIMEOUT_MS,
-      );
-    }
-  } catch (err) {}
-  if (!_realtimeWanted) return;
-
-  // Everything from here to subscribe() is synchronous, so stopRealtime()
-  // either ran before (caught above) or will see this channel and tear it
-  // down.
-  const gen = ++_realtimeGen;
-  const userId = session.user.id;
-  const filter = `user_id=eq.${userId}`;
-  const channel = client.channel(`worklogpro-sync-${userId}-${gen}`);
-  REALTIME_TABLES.forEach((table) => {
-    channel.on(
-      "postgres_changes",
-      { event: "*", schema: "public", table, filter },
-      (payload) => handleRealtimeChange(table, payload),
+    handle = await window.backend.subscribe(
+      REALTIME_TABLES,
+      (table, row) => {
+        if (_realtimeToken === token) handleRealtimeChange(table, row);
+      },
+      (status, err) => {
+        if (_realtimeToken !== token) return; // a feed we already replaced
+        if (status === "live") {
+          _realtimeBackoffMs = 0;
+          scheduleSync(0); // catch up on anything that happened while not subscribed
+          return;
+        }
+        if (!_realtimeWanted) return;
+        console.warn(
+          "WorkLog Pro: realtime feed down — resubscribing with backoff.",
+          err || "",
+        );
+        scheduleRealtimeResubscribe();
+      },
     );
-  });
-  _realtimeChannel = channel;
-  _realtimeChannelGen = gen;
-  _realtimeUserId = userId;
-  // A force request that arrived during teardown is satisfied by this
-  // brand-new channel.
+  } catch (err) {
+    handle = null;
+  }
+  if (_realtimeToken !== token || !_realtimeWanted) {
+    // Torn down (sign-out) while subscribe() was in flight.
+    if (handle) {
+      try {
+        await handle.close();
+      } catch (err) {}
+    }
+    return;
+  }
+  if (!handle) {
+    // No session on the backend's side or no realtime support: sync keeps
+    // working through instant push, resume pulls and the foreground poll.
+    _realtimeToken = null;
+    _realtimeUserId = null;
+    return;
+  }
+  _realtimeHandle = handle;
+  _realtimeUserId = session.userId;
+  // A force request that arrived during this pass is satisfied by this
+  // brand-new feed.
   _realtimeForce = false;
-
-  channel.subscribe((status, err) => {
-    if (gen !== _realtimeChannelGen) return; // from an older generation
-    if (status === "SUBSCRIBED") {
-      _realtimeBackoffMs = 0;
-      scheduleSync(0); // catch up on anything that happened while not subscribed
-      return;
-    }
-    if (
-      status === "CHANNEL_ERROR" ||
-      status === "TIMED_OUT" ||
-      status === "CLOSED"
-    ) {
-      if (!_realtimeWanted) return;
-      console.warn(
-        `WorkLog Pro: realtime channel ${status} — resubscribing with backoff.`,
-        err || "",
-      );
-      scheduleRealtimeResubscribe();
-    }
-  });
-
-  const channelCount = getRealtimeChannelCount(client);
-  const line = `[realtime] subscribed gen=${gen} channels=${channelCount} bindings=${countRealtimeBindings(channel)}`;
-  if (channelCount === 1) console.info(line);
-  else console.warn(`${line} — expected exactly 1 channel`);
 }
 
 // Public: "realtime should be on" (core/auth.js, after the first sync of a
-// sign-in). A no-op if the channel is already live for this user.
+// sign-in). A no-op if the feed is already live for this user.
 function startRealtime() {
+  if (!backendReady()) return Promise.resolve();
   _realtimeWanted = true;
   return requestRealtime(false);
 }
@@ -2004,39 +1858,20 @@ function stopRealtime() {
   }
   _realtimeBackoffMs = 0;
   _realtimeUserId = null;
-  teardownRealtimeChannel(); // fire-and-forget; bounded by its own timeout
+  teardownRealtimeChannel(); // fire-and-forget; bounded by the adapter's own timeout
 }
 
 // iOS suspends a backgrounded home-screen PWA and kills its websocket;
 // the channel object can still claim "joined" until a heartbeat fails.
-// On resume, resubscribe unless the socket is verifiably connected and
-// the channel joined (or joining, so a subscribe already in progress isn't
-// torn down). The resume handler's catch-up cycle covers any events
-// missed in between either way.
+// On resume, resubscribe unless the feed is verifiably healthy (joined or
+// joining, on a connected or connecting socket, so a subscribe already in
+// progress isn't torn down). The resume handler's catch-up cycle covers
+// any events missed in between either way.
 function ensureRealtime() {
   if (!_realtimeWanted) return;
-  const client = initSupabaseClient();
-  const rt = client && client.realtime;
-  let socketOk = true;
-  try {
-    if (rt && typeof rt.isConnected === "function") {
-      // "connecting" counts as healthy: a channel that was just created
-      // sits in "joining" on a socket that's still opening.
-      socketOk =
-        rt.isConnected() ||
-        (typeof rt.isConnecting === "function" && rt.isConnecting());
-    }
-  } catch (err) {}
-  if (
-    _realtimeChannel &&
-    (_realtimeChannel.state === "joined" ||
-      _realtimeChannel.state === "joining") &&
-    socketOk
-  ) {
-    return;
-  }
+  if (_realtimeHandle && _realtimeHandle.isHealthy()) return;
   // Joins an in-flight pass if there is one; the force flag makes sure
-  // that pass doesn't keep the unhealthy channel.
+  // that pass doesn't keep the unhealthy feed.
   requestRealtime(true);
 }
 
@@ -2054,12 +1889,10 @@ function ensureRealtime() {
 const CLOCK_IN_SERVER_CHECK_TIMEOUT_MS = 2000;
 
 async function adoptServerActiveShift() {
-  if (!isSupabaseConfigured()) return false;
+  if (!backendReady()) return false;
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return false;
   }
-  const client = initSupabaseClient();
-  if (!client) return false;
   try {
     const session = await withTimeout(
       () => getSession(),
@@ -2067,21 +1900,12 @@ async function adoptServerActiveShift() {
     );
     if (!session) return false;
 
-    const result = await withTimeout(
-      () =>
-        client
-          .from("shifts")
-          .select("*")
-          .eq("status", "active")
-          .is("deleted_at", null)
-          .order("updated_at", { ascending: false })
-          .limit(1),
+    const rows = await withTimeout(
+      () => window.backend.listActiveShifts(1),
       CLOCK_IN_SERVER_CHECK_TIMEOUT_MS,
     );
-    if (!result || result.error || !result.data || result.data.length === 0) {
-      return false;
-    }
-    const row = result.data[0];
+    if (!rows || rows.length === 0) return false;
+    const row = rows[0];
 
     if (row.project_id && !resolveLocalProjectId(row.project_id)) {
       // Its project hasn't reached this device yet — a full cycle pulls

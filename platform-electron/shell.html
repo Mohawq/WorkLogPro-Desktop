@@ -1609,7 +1609,7 @@
     <!-- Supabase JS — the pinned 2.120.0 UMD build, vendored in the repo
          (not a CDN: a floating @2 tag changed behavior under us, and a
          local file also loads offline). Must load before
-         core/backend-supabase.js and core/sync.js, the only core/*.js files
+         core/backend-supabase.js, the only core/*.js file
          allowed to use the `supabase` global it defines. core/sync.js's
          realtime code depends on this exact version's channel semantics —
          re-check them before upgrading. -->
