@@ -460,10 +460,22 @@ describe("Client adapter (core/backend-cloudflare.js)", () => {
   }
   const tick = () => new Promise((r) => setImmediate(r));
 
-  test("not configured without an API URL: the app stays signed out, no requests", async () => {
-    const h = loadCore({ backendFile: "backend-cloudflare.js" });
+  test("not configured with a placeholder API URL: the app stays signed out, no requests", async () => {
+    const h = loadCore({
+      backendFile: "backend-cloudflare.js",
+      globals: { WORKLOGPRO_API_URL: "https://YOUR-WORKER.workers.dev" },
+    });
     assert.equal(h.ctx.backend.isConfigured(), false);
     assert.equal(await h.ctx.backend.auth.getSession(), null);
+  });
+
+  test("the shipped adapter points at the deployed Worker", async () => {
+    const h = loadCore({ backendFile: "backend-cloudflare.js" });
+    assert.equal(h.ctx.backend.isConfigured(), true);
+    assert.equal(
+      h.ctx.__get("CLOUDFLARE_API_URL"),
+      "https://worklogpro-api.mohammad-al-masri.workers.dev",
+    );
   });
 
   test("sign-up signs in, the session survives offline, sign-out clears it", async () => {
