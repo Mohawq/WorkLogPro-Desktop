@@ -42,9 +42,10 @@
 // sync.js (re-queue the running shift once a server blocker is gone).
 // v17: Create Invoice hides already-invoiced items — invoicing.js and ui.js
 // changed.
-// v18: phones share a real PDF (pdf-export.js, index.html) — adds the
+// v18: invoice renumbering (PR 13) — invoicing.js/sync.js changed.
+// v19: phones share a real PDF (pdf-export.js, index.html) — adds the
 // vendored html2canvas and jsPDF builds, loaded on first share.
-const CACHE_NAME = "worklogpro-shell-v18";
+const CACHE_NAME = "worklogpro-shell-v19";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.

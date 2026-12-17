@@ -814,7 +814,14 @@ async function reconcileInvoiceNumberIfNeeded(op) {
   // Throws on any failure: leave it as a local number for now — better to
   // retry the whole op next cycle than push under a number that was never
   // actually reconciled.
-  const newNumber = String(await window.backend.nextInvoiceNumber());
+  // claimServerInvoiceNumber() (core/invoicing.js) skips numbers this
+  // device already has, since the server counter isn't advanced by
+  // invoices pushed with a local number.
+  const newNumber = String(
+    typeof claimServerInvoiceNumber === "function"
+      ? await claimServerInvoiceNumber(op.record.id)
+      : await window.backend.nextInvoiceNumber(),
+  );
   if (liveIdx !== -1) {
     invoices[liveIdx].invoiceNumber = newNumber;
     invoices[liveIdx].numberSource = "server";

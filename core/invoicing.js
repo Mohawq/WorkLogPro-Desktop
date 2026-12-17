@@ -89,7 +89,7 @@
         document.getElementById("invClientDetails").value = project
           ? project.name
           : "";
-        document.getElementById("invNumber").value = nextInvoiceNumber;
+        document.getElementById("invNumber").value = getNextLocalInvoiceNumber();
         document.getElementById("invDateIssued").value = new Date()
           .toISOString()
           .split("T")[0];
@@ -380,6 +380,65 @@
         return !!session;
       }
 
+      // Highest invoice number this device knows about, across every
+      // project and including unexported drafts and deleted invoices still
+      // in pendingDeletions: numbers are unique per user on the server, not
+      // per project. excludeId leaves one invoice out (the one being
+      // numbered, so its own placeholder number doesn't count).
+      function getHighestKnownInvoiceNumber(excludeId) {
+        let max = 0;
+        const consider = (inv) => {
+          if (!inv || (excludeId !== undefined && excludeId !== null && inv.id === excludeId)) return;
+          const n = parseInt(inv.invoiceNumber, 10);
+          if (Number.isFinite(n) && n > max) max = n;
+        };
+        invoices.forEach(consider);
+        (pendingDeletions || []).forEach((pd) => {
+          if (pd && pd.table === "invoices") consider(pd.record);
+        });
+        return max;
+      }
+
+      // Offline/signed-out fallback number. nextInvoiceNumber is a local
+      // counter that never syncs and isn't advanced by pulled invoices, so
+      // on its own it can be far behind (a restored or freshly synced
+      // device has it at 1). Never suggest a number below one this device
+      // already has.
+      function getNextLocalInvoiceNumber() {
+        return Math.max(Number(nextInvoiceNumber) || 1, getHighestKnownInvoiceNumber() + 1);
+      }
+
+      // The server's get_next_invoice_number() is a per-user counter. It is
+      // not advanced by invoices pushed with a local (offline) number, so it
+      // can hand out a number that's already taken. That is how two
+      // invoices ended up as #15 (2026-11-22 local, 2026-11-23 server).
+      // Each call is atomic and burns one number, so calling again until
+      // the result is above every number this device knows both avoids the
+      // clash and moves the server counter forward for every device.
+      const MAX_SERVER_INVOICE_NUMBER_TRIES = 50;
+      async function claimServerInvoiceNumber(excludeId) {
+        const highest = getHighestKnownInvoiceNumber(excludeId);
+        for (let i = 0; i < MAX_SERVER_INVOICE_NUMBER_TRIES; i++) {
+          const n = Number(await window.backend.nextInvoiceNumber());
+          if (Number.isFinite(n) && n > highest) return n;
+        }
+        throw new Error(
+          `Server invoice counter is more than ${MAX_SERVER_INVOICE_NUMBER_TRIES} behind #${highest}`,
+        );
+      }
+
+      // Another invoice (any project, draft or not) already using this
+      // number, or null.
+      function findInvoiceUsingNumber(number, excludeId) {
+        const n = parseInt(number, 10);
+        if (!Number.isFinite(n)) return null;
+        return (
+          invoices.find(
+            (inv) => inv.id !== excludeId && parseInt(inv.invoiceNumber, 10) === n,
+          ) || null
+        );
+      }
+
       async function handleCreateInvoiceSubmit(event) {
         event.preventDefault();
 
@@ -448,14 +507,14 @@
         let numberSource;
         if (await canUseServerInvoiceNumbering()) {
           try {
-            invNumber = String(await window.backend.nextInvoiceNumber());
+            invNumber = String(await claimServerInvoiceNumber());
             numberSource = "server";
           } catch (e) {
             // Network hiccup mid-call — fall through to the local fallback.
           }
         }
         if (invNumber === undefined) {
-          invNumber = manualInvNumber || String(nextInvoiceNumber);
+          invNumber = manualInvNumber || String(getNextLocalInvoiceNumber());
           numberSource = "local";
         }
 
@@ -1205,16 +1264,63 @@
 
         renderInvoiceLivePreview(); // ensure latest header edits are captured
 
-        const snapshot = buildInvoiceSnapshot(invoiceDraft);
-        const html = generateInvoiceHTML(snapshot, invoiceDraft.language);
-        const suggestedFileName = `Invoice-${invoiceDraft.invoiceNumber || "draft"}.pdf`;
-
         const exportBtn = document.getElementById("pvExportBtn");
         exportBtn.disabled = true;
         const originalLabel = exportBtn.innerHTML;
         exportBtn.innerHTML = "Exporting...";
 
         try {
+          // A not-yet-sent invoice with a local (offline) number gets a
+          // server number now, if we're back online, instead of going out
+          // with a number another device may also use. Once exported it is
+          // never renumbered (see reconcileInvoiceNumberIfNeeded()).
+          const savedIdx = invoices.findIndex(
+            (inv) => inv.id === invoiceDraft.savedInvoiceId,
+          );
+          const saved = savedIdx !== -1 ? invoices[savedIdx] : null;
+          if (
+            invoiceDraft.numberSource === "local" &&
+            !(saved && saved.exported === true) &&
+            (await canUseServerInvoiceNumbering())
+          ) {
+            try {
+              const n = String(await claimServerInvoiceNumber(invoiceDraft.savedInvoiceId));
+              invoiceDraft.invoiceNumber = n;
+              invoiceDraft.numberSource = "server";
+              if (saved) {
+                saved.invoiceNumber = n;
+                saved.numberSource = "server";
+                // Re-queue now: the op already queued still carries the
+                // local number, and the export may yet be canceled.
+                stampAndSync("invoices", saved);
+                persistState();
+              }
+              const pvInput = document.getElementById("pvInvoiceNumber");
+              if (pvInput) pvInput.value = n;
+            } catch (e) {
+              // Offline after all: keep the local number.
+            }
+          }
+
+          // Last check before a number reaches a customer: typed in the
+          // Create form or the preview, or picked offline.
+          const clash = findInvoiceUsingNumber(
+            invoiceDraft.invoiceNumber,
+            invoiceDraft.savedInvoiceId,
+          );
+          if (
+            clash &&
+            !confirm(
+              `Invoice #${invoiceDraft.invoiceNumber} is already used by another invoice (${clash.dateIssued || "no date"}${clash.exported === false ? ", unsent draft" : ""}).\n\nExport with the same number anyway? Choose Cancel to change the number first.`,
+            )
+          ) {
+            return;
+          }
+
+          const snapshot = buildInvoiceSnapshot(invoiceDraft);
+          const html = generateInvoiceHTML(snapshot, invoiceDraft.language);
+          const suggestedFileName = `Invoice-${invoiceDraft.invoiceNumber || "draft"}.pdf`;
+
           const result = await window.platformAdapter.exportPDF(
             html,
             suggestedFileName,
@@ -1299,7 +1405,41 @@
           updatedAt: now,
         };
 
-        if (existingIdx !== -1) {
+        const priorRecord = existingIdx !== -1 ? invoices[existingIdx] : null;
+        // Renumbering an invoice that already has a server row: the live
+        // upsert_invoice never updates invoice_number after the first
+        // insert (see migration 007's header), so the new number would
+        // stay local while every other device keeps the old one. Instead
+        // the old row is soft-deleted and the invoice is saved as a new
+        // record (new id + syncId) under the new number. Paid status,
+        // createdAt and line items carry over; the old conflict entry and
+        // any "keep both numbers" flag go with the old row.
+        const isRenumber =
+          !!priorRecord &&
+          !!priorRecord.syncId &&
+          String(record.invoiceNumber).trim() !== String(priorRecord.invoiceNumber).trim();
+
+        if (isRenumber) {
+          const tombstone = { ...priorRecord, deletedAt: getMsTimestamp() };
+          stampAndSync("invoices", tombstone);
+          pendingDeletions.push({
+            table: "invoices",
+            id: priorRecord.id,
+            deletedAt: tombstone.deletedAt,
+            synced: false,
+            record: { ...tombstone },
+          });
+          clearSyncConflict("invoices", priorRecord.id);
+          let newId = Date.now();
+          while (invoices.some((inv) => inv.id === newId)) newId += 1;
+          record.id = newId;
+          // "manual": chosen by the user, so never auto-renumbered
+          // (reconcile and export only renumber "local").
+          record.numberSource = "manual";
+          record.allowDuplicateNumber = false;
+          invoices[existingIdx] = record;
+          invoiceDraft.savedInvoiceId = record.id;
+        } else if (existingIdx !== -1) {
           // Preserve the existing syncId so this push updates the same
           // server row rather than stampAndSync minting a fresh one below.
           record.syncId = invoices[existingIdx].syncId;
