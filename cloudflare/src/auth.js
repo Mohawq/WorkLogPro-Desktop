@@ -200,8 +200,13 @@ function bearerToken(request) {
 
 // -> { userId, email, tokenHash } or throws 401.
 export async function authenticate(request, env) {
-  const token = bearerToken(request);
-  if (!token) throw new HttpError(401, "auth", "Not signed in");
+  return authenticateToken(env, bearerToken(request));
+}
+
+// Same check for a token that didn't come in the Authorization header
+// (the realtime WebSocket sends it as a subprotocol).
+export async function authenticateToken(env, token) {
+  if (!token || !/^[A-Za-z0-9_-]{20,200}$/.test(token)) throw new HttpError(401, "auth", "Not signed in");
   const now = nowMs(env);
   const tokenHash = await sha256Hex(token);
   const row = await env.DB.prepare(
@@ -319,14 +324,16 @@ export async function signIn(request, env, body) {
 
 // POST /v1/auth/signout (bearer) — always succeeds; an unknown or expired
 // token is already signed out.
+// -> { userId, tokenHash } of the ended session (so the worker can close
+// its realtime sockets), or null if there was none.
 export async function signOut(request, env) {
   const token = bearerToken(request);
-  if (token) {
-    await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
-      .bind(await sha256Hex(token))
-      .run();
-  }
-  return { ok: true };
+  if (!token) return null;
+  const tokenHash = await sha256Hex(token);
+  const row = await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ? RETURNING user_id")
+    .bind(tokenHash)
+    .first();
+  return row ? { userId: row.user_id, tokenHash } : null;
 }
 
 // Cron: drop expired sessions and stale rate-limit windows.

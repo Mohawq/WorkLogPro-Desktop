@@ -283,11 +283,146 @@ class BackendError extends Error {
     return data.number;
   }
 
-  // Realtime is phase 2 (a Durable Object per user). Until then there is
-  // no feed: sync.js treats null as "no realtime" and relies on instant
-  // push, resume catch-ups and the 30s foreground poll.
-  async function subscribe() {
-    return null;
+  // ---------------------------------------------------------------
+  // Live changes (the Worker's per-user Durable Object, realtime.js)
+  // ---------------------------------------------------------------
+
+  // Same contract as backend-supabase.js's subscribe(): onRow(table, row)
+  // for every inserted/updated row, onStatus("live") once connected and
+  // onStatus("down", err) once if the socket drops (sync.js resubscribes
+  // with backoff). -> handle { userId, close(), isLive(), isJoining(),
+  // isHealthy() }, or null with no session / no WebSocket support.
+  // Resolves once the socket is open or has failed (bounded), so the
+  // caller's handle reflects the real state.
+  //
+  // The token goes in the second subprotocol (a browser WebSocket can't
+  // send an Authorization header, and URLs get logged). A dead socket
+  // (iOS kills a backgrounded app's sockets without a close event) is
+  // caught by a ping every 25s: no message of any kind for 60s = down.
+  const REALTIME_PROTOCOL = "worklogpro.v1";
+  const REALTIME_OPEN_TIMEOUT_MS = 10000;
+  const REALTIME_PING_MS = 25000;
+  const REALTIME_STALE_MS = 60000;
+
+  async function subscribe(tables, onRow, onStatus) {
+    const s = readSession();
+    if (!s || !isCloudflareConfigured() || typeof WebSocket !== "function") return null;
+    const url = CLOUDFLARE_API_URL.replace(/^http/, "ws") + "/v1/realtime";
+    let ws;
+    try {
+      ws = new WebSocket(url, [REALTIME_PROTOCOL, s.token]);
+    } catch (err) {
+      return null;
+    }
+
+    const wanted = new Set(tables);
+    let closed = false; // closed by us: no more callbacks
+    let reportedDown = false;
+    let lastHeard = Date.now();
+    let pingTimer = null;
+    let settleOpen = null;
+    const opened = new Promise((resolve) => {
+      settleOpen = resolve;
+    });
+    const openTimer = setTimeout(() => settleOpen(), REALTIME_OPEN_TIMEOUT_MS);
+
+    function stopPing() {
+      if (pingTimer) clearInterval(pingTimer);
+      pingTimer = null;
+    }
+
+    function down(err) {
+      stopPing();
+      settleOpen();
+      if (closed || reportedDown) return;
+      reportedDown = true;
+      onStatus("down", err);
+    }
+
+    function isStale() {
+      return Date.now() - lastHeard > REALTIME_STALE_MS;
+    }
+
+    // A row too big for one message arrives as { type: "changed" }.
+    async function fetchAndApply(table, id) {
+      try {
+        const row = table === "user_settings" ? await getUserSettings() : id ? await getRow(table, id) : null;
+        if (row && !closed) onRow(table, row);
+      } catch (err) {
+        console.warn("WorkLog Pro: couldn't fetch a changed row", table, err);
+      }
+    }
+
+    ws.onopen = () => {
+      clearTimeout(openTimer);
+      lastHeard = Date.now();
+      settleOpen();
+      if (closed) return;
+      pingTimer = setInterval(() => {
+        if (isStale()) {
+          try {
+            ws.close();
+          } catch (e) {}
+          down(new Error("no response from the sync server"));
+          return;
+        }
+        try {
+          ws.send("ping");
+        } catch (e) {}
+      }, REALTIME_PING_MS);
+      onStatus("live");
+    };
+    ws.onmessage = (event) => {
+      lastHeard = Date.now();
+      if (closed || typeof event.data !== "string" || event.data === "pong") return;
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch (e) {
+        return;
+      }
+      if (msg && msg.type === "revoked") {
+        // This session signed out (on the server). sync.js resubscribes
+        // only while a session exists, and the next call's 401 signs out.
+        try {
+          ws.close(1000, "revoked");
+        } catch (e) {}
+        down(new Error("signed out"));
+        return;
+      }
+      if (!msg || !wanted.has(msg.table)) return;
+      if (msg.type === "change" && msg.row) onRow(msg.table, msg.row);
+      else if (msg.type === "changed") fetchAndApply(msg.table, msg.id);
+    };
+    ws.onerror = (event) => down(event && event.error ? event.error : new Error("realtime socket error"));
+    ws.onclose = (event) => {
+      clearTimeout(openTimer);
+      down(new Error(`realtime socket closed (${event && event.code})`));
+    };
+
+    await opened;
+
+    return {
+      userId: s.userId,
+      close() {
+        closed = true;
+        clearTimeout(openTimer);
+        stopPing();
+        try {
+          ws.close(1000, "bye");
+        } catch (e) {}
+        return Promise.resolve();
+      },
+      isLive() {
+        return !closed && ws.readyState === 1 && !isStale();
+      },
+      isJoining() {
+        return !closed && ws.readyState === 0;
+      },
+      isHealthy() {
+        return !closed && (ws.readyState === 0 || (ws.readyState === 1 && !isStale()));
+      },
+    };
   }
 
   window.backend = {
