@@ -1,7 +1,14 @@
 /* STREAMING_CHUNK:Defining Electron main process window management */
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, crashReporter } = require('electron');
 const path = require('path');
 const fs = require('fs');
+
+// Local-only minidumps for every process (main included), written under
+// app.getPath('crashDumps') (%APPDATA%\worklog-pro\Crashpad\ on Windows).
+// Nothing is uploaded. Must start before the app is ready to cover the
+// earliest crashes. Complements crash-log.txt below, which can't record a
+// main-process crash.
+crashReporter.start({ uploadToServer: false });
 
 // A second launch (e.g. double-clicking the app/shortcut again while it's
 // already running) just starts a SECOND process, whose only job is to
@@ -163,6 +170,45 @@ fs.unlink(tempHtmlPath, () => {});
 // at the top of this file).
 app.on('second-instance', () => {
 focusExistingWindow();
+});
+
+// Crash breadcrumbs: when a renderer or helper process (GPU, utility,
+// network service, ...) dies, append one line to crash-log.txt in
+// userData (%APPDATA%\worklog-pro\ on Windows), so a crash that the user
+// only sees as a Windows "Exception Breakpoint 0x80000003" dialog leaves a
+// record. details.reason === 'oom' means the renderer ran out of memory.
+// Main-process crashes can't be caught here (they kill this code too);
+// crashReporter's minidumps at the top of this file cover those.
+const CRASH_LOG_FILE = 'crash-log.txt';
+
+function appendCrashLog(kind, details, extra) {
+try {
+const line = JSON.stringify({
+time: new Date().toISOString(),
+kind,
+reason: details && details.reason,
+exitCode: details && details.exitCode,
+type: details && details.type,
+name: details && details.name,
+serviceName: details && details.serviceName,
+appVersion: app.getVersion(),
+electron: process.versions.electron,
+...extra,
+});
+fs.appendFileSync(path.join(app.getPath('userData'), CRASH_LOG_FILE), line + '\n', 'utf-8');
+} catch (err) {
+console.error('WorkLog Pro: could not write crash log:', err);
+}
+}
+
+app.on('render-process-gone', (event, webContents, details) => {
+let url = null;
+try { url = webContents && !webContents.isDestroyed() ? webContents.getURL() : null; } catch (err) {}
+appendCrashLog('render-process-gone', details, { url });
+});
+
+app.on('child-process-gone', (event, details) => {
+appendCrashLog('child-process-gone', details);
 });
 
 app.whenReady().then(() => {

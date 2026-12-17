@@ -1841,11 +1841,14 @@
         </div>
       </div>
     </div>
-    <!-- Supabase JS (CDN UMD build) — must load before core/backend-supabase.js,
-         core/sync.js and core/auth.js, the only core/*.js files allowed to use
-         the `supabase` global it defines. Same CDN-script pattern already
-         used for Tailwind/FontAwesome above; no bundler in this repo. -->
-    <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+    <!-- Supabase JS — the pinned 2.120.0 UMD build, vendored in the repo
+         (../vendor/, copied in by build.js like core/*.js, and cached by
+         the service worker, so it also loads offline). Must load before
+         core/backend-supabase.js and core/sync.js, the only core/*.js files
+         allowed to use the `supabase` global it defines.
+         core/sync.js's realtime code depends on this exact version's
+         channel semantics — re-check them before upgrading. -->
+    <script src="./vendor/supabase-js-2.120.0.min.js"></script>
 
     <!-- Core app logic (platform-agnostic) — loaded in dependency order.
          Each file's own header comment explains what it owns. Identical

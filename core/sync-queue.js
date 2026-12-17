@@ -82,6 +82,20 @@ async function getAllPendingOps() {
   });
 }
 
+// Just the number of queued ops, without loading them. Queued records can
+// be large (expense receipts are base64 data URLs), and the status
+// indicator asks for this on every edit and every resume.
+async function countPendingOps() {
+  const db = await openSyncDb();
+  const tx = db.transaction(PENDING_OPS_STORE, "readonly");
+  const store = tx.objectStore(PENDING_OPS_STORE);
+  return new Promise((resolve, reject) => {
+    const req = store.count();
+    req.onsuccess = () => resolve(req.result || 0);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 async function removePendingOp(opId) {
   const db = await openSyncDb();
   const tx = db.transaction(PENDING_OPS_STORE, "readwrite");

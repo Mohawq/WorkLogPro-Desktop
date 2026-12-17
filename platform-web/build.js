@@ -27,6 +27,8 @@ const path = require("path");
 const ROOT = __dirname; // platform-web/
 const SOURCE_CORE = path.join(ROOT, "..", "core");
 const DEST_CORE = path.join(ROOT, "core");
+const SOURCE_VENDOR = path.join(ROOT, "..", "vendor");
+const DEST_VENDOR = path.join(ROOT, "vendor");
 const SOURCE_ICON = path.join(ROOT, "..", "icon.png");
 const DEST_ICON = path.join(ROOT, "icon.png");
 
@@ -60,6 +62,23 @@ for (const file of coreFiles) {
   console.log(`copied core/${file}`);
 }
 
+// Vendored third-party scripts (the pinned supabase-js build), same
+// copy-not-symlink treatment as core/.
+if (!fs.existsSync(SOURCE_VENDOR)) {
+  fail(`vendor directory not found: ${SOURCE_VENDOR}`);
+}
+fs.mkdirSync(DEST_VENDOR, { recursive: true });
+const vendorFiles = fs
+  .readdirSync(SOURCE_VENDOR)
+  .filter((f) => f.endsWith(".js"));
+if (vendorFiles.length === 0) {
+  fail(`no .js files found in ${SOURCE_VENDOR} — nothing to copy`);
+}
+for (const file of vendorFiles) {
+  fs.copyFileSync(path.join(SOURCE_VENDOR, file), path.join(DEST_VENDOR, file));
+  console.log(`copied vendor/${file}`);
+}
+
 if (!fs.existsSync(SOURCE_ICON)) {
   fail(`icon not found: ${SOURCE_ICON}`);
 }
@@ -67,5 +86,5 @@ fs.copyFileSync(SOURCE_ICON, DEST_ICON);
 console.log("copied icon.png");
 
 console.log(
-  `\nBuild complete: ${coreFiles.length} core file(s) + icon.png copied into platform-web/.`,
+  `\nBuild complete: ${coreFiles.length} core file(s), ${vendorFiles.length} vendor file(s) + icon.png copied into platform-web/.`,
 );

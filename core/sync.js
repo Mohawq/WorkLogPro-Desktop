@@ -1084,7 +1084,7 @@ function getPendingOpCount() {
 
 async function refreshPendingOpCount() {
   try {
-    _pendingOpCount = (await getAllPendingOps()).length;
+    _pendingOpCount = await countPendingOps();
   } catch (err) {}
   if (typeof renderSyncStatus === "function") renderSyncStatus();
   return _pendingOpCount;
@@ -1716,11 +1716,29 @@ const REALTIME_TABLES = [
   "user_settings",
 ];
 const REALTIME_MAX_BACKOFF_MS = 30000;
+// How long teardown waits for the server to acknowledge an unsubscribe
+// before force-removing the channel locally (see teardownRealtimeChannel()).
+const REALTIME_TEARDOWN_TIMEOUT_MS = 5000;
 let _realtimeChannel = null;
+// Generation of _realtimeChannel (0 = none). Every new channel gets
+// ++_realtimeGen, and that number is in its topic name and in its subscribe
+// callback, so callbacks from an older channel are ignored.
+let _realtimeGen = 0;
+let _realtimeChannelGen = 0;
 let _realtimeUserId = null;
 let _realtimeWanted = false;
 let _realtimeRetryTimer = null;
 let _realtimeBackoffMs = 0;
+// Serializes every (re)subscribe: startRealtime(), ensureRealtime(),
+// forceRealtimeResubscribe() and the retry timer all go through
+// requestRealtime(), so overlapping triggers (window focus + SIGNED_IN +
+// show-after-hidden all fire together) collapse into one pass.
+let _realtimeOp = null;
+// Set by a caller that needs a fresh channel even if the current one looks
+// live. Read (and cleared) by the in-flight pass at its decision point, so
+// a force request that arrives while a pass is already running is honored
+// by that same pass instead of starting a second one.
+let _realtimeForce = false;
 
 function handleRealtimeChange(table, payload) {
   try {
@@ -1762,14 +1780,85 @@ function handleRealtimeChange(table, payload) {
   }
 }
 
-function teardownRealtimeChannel() {
+// supabase-js 2.120.0 specifics this section depends on (checked against
+// the vendored build, vendor/supabase-js-2.120.0.min.js):
+// - client.channel(topic) returns the EXISTING channel object if one with
+//   that topic is still registered. A fixed topic name could therefore hand
+//   back a channel that's still leaving: new bindings pile onto it and
+//   subscribe() silently does nothing. Hence a unique topic per generation.
+// - removeChannel() waits for the server to acknowledge the unsubscribe
+//   and only tears down on "ok". The channel leaves client.getChannels()
+//   only when its close event fires. After a timeout or error it stays
+//   registered for good, so teardownRealtimeChannel() force-removes it.
+function countRealtimeBindings(channel) {
+  if (!channel || !channel.bindings) return 0;
+  return Object.values(channel.bindings).reduce(
+    (n, list) => n + (Array.isArray(list) ? list.length : 0),
+    0,
+  );
+}
+
+function getRealtimeChannelCount(client) {
+  try {
+    return client && typeof client.getChannels === "function"
+      ? client.getChannels().length
+      : -1;
+  } catch (err) {
+    return -1;
+  }
+}
+
+function forceRemoveRealtimeChannel(client, channel) {
+  // teardown() destroys the channel's pending pushes and bindings (its close
+  // handler included), but it doesn't take the channel out of the client's
+  // list, so remove it explicitly too.
+  try {
+    if (typeof channel.teardown === "function") channel.teardown();
+  } catch (err) {}
+  try {
+    const rt = client.realtime;
+    if (!rt) return;
+    if (typeof rt._remove === "function") {
+      rt._remove(channel); // filters by topic, which is unique per generation
+    } else if (Array.isArray(rt.channels)) {
+      rt.channels = rt.channels.filter((c) => c !== channel);
+    }
+  } catch (err) {}
+}
+
+// Removes the current channel and resolves once it's out of the client's
+// channel list: either the server acknowledged the unsubscribe within
+// REALTIME_TEARDOWN_TIMEOUT_MS, or it was force-removed locally.
+async function teardownRealtimeChannel() {
   const channel = _realtimeChannel;
-  _realtimeChannel = null; // set first, so its CLOSED callback is ignored as stale
+  // Cleared first, so this channel's own CLOSED callback (fired by the
+  // unsubscribe below) is ignored as belonging to an old generation.
+  _realtimeChannel = null;
+  _realtimeChannelGen = 0;
   if (!channel) return;
   const client = initSupabaseClient();
+  if (!client) return;
+  let status;
   try {
-    if (client) client.removeChannel(channel);
+    status = await withTimeout(
+      () => client.removeChannel(channel),
+      REALTIME_TEARDOWN_TIMEOUT_MS,
+    );
+  } catch (err) {
+    status = "error";
+  }
+  let stillRegistered = true;
+  try {
+    stillRegistered = client.getChannels().includes(channel);
   } catch (err) {}
+  if (status !== "ok" || stillRegistered) {
+    if (status !== "ok") {
+      console.warn(
+        `WorkLog Pro: realtime unsubscribe ${status === undefined ? "timed out" : status} — force-removing the channel.`,
+      );
+    }
+    forceRemoveRealtimeChannel(client, channel);
+  }
 }
 
 function scheduleRealtimeResubscribe() {
@@ -1780,13 +1869,29 @@ function scheduleRealtimeResubscribe() {
   );
   _realtimeRetryTimer = setTimeout(() => {
     _realtimeRetryTimer = null;
-    teardownRealtimeChannel();
-    startRealtime();
+    requestRealtime(true);
   }, _realtimeBackoffMs);
 }
 
-async function startRealtime() {
-  if (!isSupabaseConfigured()) return;
+// The single entry point for creating a channel. Joins the in-flight pass
+// if there is one, otherwise starts one. Never rejects.
+function requestRealtime(force) {
+  if (force) _realtimeForce = true;
+  if (_realtimeOp) return _realtimeOp;
+  _realtimeOp = (async () => {
+    try {
+      await runRealtimePass();
+    } catch (err) {
+      console.error("WorkLog Pro: realtime subscribe failed:", err);
+    } finally {
+      _realtimeOp = null;
+    }
+  })();
+  return _realtimeOp;
+}
+
+async function runRealtimePass() {
+  if (!isSupabaseConfigured() || !_realtimeWanted) return;
   const client = initSupabaseClient();
   if (!client || typeof client.channel !== "function") return;
   // Needs the raw Supabase session (user id + access token for the
@@ -1800,29 +1905,48 @@ async function startRealtime() {
   } catch (err) {
     return;
   }
-  if (!session || !session.user) return;
-  _realtimeWanted = true;
+  if (!session || !session.user || !_realtimeWanted) return;
 
+  // Decision point: a force request made any time before here (including
+  // while this pass was awaiting the session) is honored now.
+  const force = _realtimeForce;
+  _realtimeForce = false;
   if (
+    !force &&
     _realtimeChannel &&
     _realtimeUserId === session.user.id &&
     (_realtimeChannel.state === "joined" || _realtimeChannel.state === "joining")
   ) {
     return; // already live for this user
   }
-  teardownRealtimeChannel();
-  _realtimeUserId = session.user.id;
+
+  if (_realtimeRetryTimer) {
+    clearTimeout(_realtimeRetryTimer);
+    _realtimeRetryTimer = null;
+  }
+  await teardownRealtimeChannel();
+  if (!_realtimeWanted) return; // stopRealtime() ran during teardown
 
   // postgres_changes are RLS-checked against the socket's JWT — make sure
-  // it's this session's token, not the anon key, before joining.
+  // it's this session's token, not the anon key, before joining. (async
+  // in 2.120.0; its join payload is built from the token at subscribe time)
   try {
     if (client.realtime && typeof client.realtime.setAuth === "function") {
-      client.realtime.setAuth(session.access_token);
+      await withTimeout(
+        () => Promise.resolve(client.realtime.setAuth(session.access_token)),
+        REALTIME_TEARDOWN_TIMEOUT_MS,
+      );
     }
   } catch (err) {}
+  if (!_realtimeWanted) return;
 
-  const filter = `user_id=eq.${session.user.id}`;
-  const channel = client.channel(`worklogpro-sync-${session.user.id}`);
+  // Everything from here to subscribe() is synchronous, so stopRealtime()
+  // either ran before (caught above) or will see this channel and tear it
+  // down.
+  const gen = ++_realtimeGen;
+  const userId = session.user.id;
+  const filter = `user_id=eq.${userId}`;
+  const channel = client.channel(`worklogpro-sync-${userId}-${gen}`);
   REALTIME_TABLES.forEach((table) => {
     channel.on(
       "postgres_changes",
@@ -1831,9 +1955,14 @@ async function startRealtime() {
     );
   });
   _realtimeChannel = channel;
+  _realtimeChannelGen = gen;
+  _realtimeUserId = userId;
+  // A force request that arrived during teardown is satisfied by this
+  // brand-new channel.
+  _realtimeForce = false;
 
   channel.subscribe((status, err) => {
-    if (channel !== _realtimeChannel) return; // a channel we already replaced
+    if (gen !== _realtimeChannelGen) return; // from an older generation
     if (status === "SUBSCRIBED") {
       _realtimeBackoffMs = 0;
       scheduleSync(0); // catch up on anything that happened while not subscribed
@@ -1852,46 +1981,63 @@ async function startRealtime() {
       scheduleRealtimeResubscribe();
     }
   });
+
+  const channelCount = getRealtimeChannelCount(client);
+  const line = `[realtime] subscribed gen=${gen} channels=${channelCount} bindings=${countRealtimeBindings(channel)}`;
+  if (channelCount === 1) console.info(line);
+  else console.warn(`${line} — expected exactly 1 channel`);
+}
+
+// Public: "realtime should be on" (core/auth.js, after the first sync of a
+// sign-in). A no-op if the channel is already live for this user.
+function startRealtime() {
+  _realtimeWanted = true;
+  return requestRealtime(false);
 }
 
 function stopRealtime() {
   _realtimeWanted = false;
+  _realtimeForce = false;
   if (_realtimeRetryTimer) {
     clearTimeout(_realtimeRetryTimer);
     _realtimeRetryTimer = null;
   }
   _realtimeBackoffMs = 0;
-  teardownRealtimeChannel();
   _realtimeUserId = null;
+  teardownRealtimeChannel(); // fire-and-forget; bounded by its own timeout
 }
 
 // iOS suspends a backgrounded home-screen PWA and kills its websocket;
 // the channel object can still claim "joined" until a heartbeat fails.
 // On resume, resubscribe unless the socket is verifiably connected and
-// the channel joined. (The resume handler's catch-up cycle covers any
-// events missed in between either way.)
+// the channel joined (or joining, so a subscribe already in progress isn't
+// torn down). The resume handler's catch-up cycle covers any events
+// missed in between either way.
 function ensureRealtime() {
   if (!_realtimeWanted) return;
   const client = initSupabaseClient();
-  const socketConnected =
-    client &&
-    client.realtime &&
-    typeof client.realtime.isConnected === "function"
-      ? client.realtime.isConnected()
-      : true;
+  const rt = client && client.realtime;
+  let socketOk = true;
+  try {
+    if (rt && typeof rt.isConnected === "function") {
+      // "connecting" counts as healthy: a channel that was just created
+      // sits in "joining" on a socket that's still opening.
+      socketOk =
+        rt.isConnected() ||
+        (typeof rt.isConnecting === "function" && rt.isConnecting());
+    }
+  } catch (err) {}
   if (
     _realtimeChannel &&
-    _realtimeChannel.state === "joined" &&
-    socketConnected
+    (_realtimeChannel.state === "joined" ||
+      _realtimeChannel.state === "joining") &&
+    socketOk
   ) {
     return;
   }
-  if (_realtimeRetryTimer) {
-    clearTimeout(_realtimeRetryTimer);
-    _realtimeRetryTimer = null;
-  }
-  teardownRealtimeChannel();
-  startRealtime();
+  // Joins an in-flight pass if there is one; the force flag makes sure
+  // that pass doesn't keep the unhealthy channel.
+  requestRealtime(true);
 }
 
 // ---------------------------------------------------------------------
@@ -2014,12 +2160,7 @@ let _hiddenAt = null;
 
 function forceRealtimeResubscribe() {
   if (!_realtimeWanted) return;
-  if (_realtimeRetryTimer) {
-    clearTimeout(_realtimeRetryTimer);
-    _realtimeRetryTimer = null;
-  }
-  teardownRealtimeChannel();
-  startRealtime();
+  requestRealtime(true);
 }
 
 // fromHidden: the page was actually hidden/backgrounded (visibilitychange
