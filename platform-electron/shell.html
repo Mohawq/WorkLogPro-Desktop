@@ -1678,14 +1678,10 @@
       </div>
     </div>
 
-    <!-- Supabase JS — the pinned 2.120.0 UMD build, vendored in the repo
-         (not a CDN: a floating @2 tag changed behavior under us, and a
-         local file also loads offline). Must load before
-         core/backend-supabase.js, the only core/*.js file
-         allowed to use the `supabase` global it defines. core/sync.js's
-         realtime code depends on this exact version's channel semantics —
-         re-check them before upgrading. -->
-    <script src="../vendor/supabase-js-2.120.0.min.js"></script>
+    <!-- The backend is the Cloudflare Worker (core/backend-cloudflare.js,
+         2026-12-17). Supabase is no longer loaded: to roll back, load
+         ../vendor/supabase-js-2.120.0.min.js and core/backend-supabase.js
+         here instead (never both adapters). -->
 
     <!-- Core app logic (platform-agnostic) — loaded in dependency order.
          Each file's own header comment explains what it owns. -->
@@ -1693,7 +1689,7 @@
     <script src="../core/storage.js"></script>
     <script src="../core/receipt-store.js"></script>
     <script src="../core/sync-queue.js"></script>
-    <script src="../core/backend-supabase.js"></script>
+    <script src="../core/backend-cloudflare.js"></script>
     <script src="../core/sync.js"></script>
     <script src="../core/auth.js"></script>
     <script src="../core/i18n.js"></script>

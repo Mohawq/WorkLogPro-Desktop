@@ -47,7 +47,9 @@
 // vendored html2canvas and jsPDF builds, loaded on first share.
 // v21: Create Invoice button moved to the Invoices tab (index.html).
 // v22: sync.js stops re-queueing a flagged invoice the server still refuses.
-const CACHE_NAME = "worklogpro-shell-v22";
+// v23: the backend moves to Cloudflare — loads core/backend-cloudflare.js
+// instead of supabase-js + core/backend-supabase.js; sync.js changed.
+const CACHE_NAME = "worklogpro-shell-v23";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
@@ -56,14 +58,13 @@ const SHELL_ASSETS = [
   "manifest.json",
   "pdf-export.js",
   "mobile-nav.js",
-  "./vendor/supabase-js-2.120.0.min.js",
   "./vendor/html2canvas-1.4.1.min.js",
   "./vendor/jspdf-4.2.1.umd.min.js",
   "./core/state.js",
   "./core/storage.js",
   "./core/receipt-store.js",
   "./core/sync-queue.js",
-  "./core/backend-supabase.js",
+  "./core/backend-cloudflare.js",
   "./core/sync.js",
   "./core/auth.js",
   "./core/i18n.js",

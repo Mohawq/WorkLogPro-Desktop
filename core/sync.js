@@ -1544,6 +1544,25 @@ async function reconcileLocalWithServer() {
       }
     }
 
+    // Business name + signature (user_settings, one row per user, not in
+    // any array above). Same rule: push them when the server has no row
+    // or an older one. Matters most on a brand-new, empty server (the
+    // move to Cloudflare), where nothing else would ever send them.
+    if (businessName || signatureImage) {
+      const remote = await window.backend.getUserSettings();
+      const remoteUpdated = remote ? getMsTimestamp(remote.updated_at) : undefined;
+      if (!userSettingsUpdatedAt) {
+        stampAndSyncSettings();
+      } else if (remoteUpdated === undefined || userSettingsUpdatedAt > remoteUpdated) {
+        enqueueSyncOp("user_settings", {
+          syncId: "__user_settings__",
+          businessName,
+          signatureImage,
+          updatedAt: userSettingsUpdatedAt,
+        });
+      }
+    }
+
     // Deletions that hadn't pushed yet when an earlier signOut() cleared
     // the queue are otherwise permanently invisible to sync — by the time
     // this runs, the underlying record is already gone from its array, so

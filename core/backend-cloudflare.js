@@ -18,12 +18,12 @@
 // that, in core/auth.js — so nothing queued is lost; reconcile re-pushes
 // after the next sign-in).
 
-// Set in phase 3 to the deployed Worker's URL. A shell (or a test) may
+// The deployed Worker (phase 3, 2026-12-17). A shell (or a test) may
 // set window.WORKLOGPRO_API_URL before this file loads to point elsewhere,
 // e.g. a staging Worker.
 const CLOUDFLARE_API_URL =
   (typeof window !== "undefined" && window.WORKLOGPRO_API_URL) ||
-  "https://YOUR-WORKER.workers.dev";
+  "https://worklogpro-api.mohammad-al-masri.workers.dev";
 const CF_SESSION_KEY = "worklogpro_cf_session";
 const CF_REQUEST_TIMEOUT_MS = 15000;
 
