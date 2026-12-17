@@ -390,3 +390,40 @@ test("an edit made while that record's push is in flight is not lost", async () 
   await laptop.sync();
   assert.equal(server.row("expenses", exp.syncId).amount, 35);
 });
+
+// Incident 2026-11-22/23: invoice #15 was made offline with a local number
+// and exported, then pushed. The server counter isn't advanced by local
+// numbers, so the next day get_next_invoice_number() handed out 15 again.
+// Two different invoices sent to the customer as #15.
+async function setupWithOfflineInvoice15() {
+  const env = await setup({ firstInvoiceNumber: 15 });
+  env.laptop.setOnline(false);
+  addInvoice(env.laptop, 15, { exported: true });
+  env.laptop.setOnline(true);
+  await env.laptop.sync();
+  await env.phone.sync();
+  return env;
+}
+
+test("invoice #15 incident: a server number already used by a local-numbered invoice is skipped", async () => {
+  const { laptop, phone } = await setupWithOfflineInvoice15();
+  assert.equal(await phone.ctx.claimServerInvoiceNumber(), 16);
+  assert.equal(await laptop.ctx.claimServerInvoiceNumber(), 17);
+});
+
+test("invoice #15 incident: an offline draft is renumbered past numbers already in use, no conflict", async () => {
+  const { server, phone } = await setupWithOfflineInvoice15();
+  phone.setOnline(false);
+  const draft = addInvoice(phone, 15, { exported: false });
+  phone.setOnline(true);
+  await phone.sync();
+  assert.equal(server.row("invoices", draft.syncId).invoice_number, 16);
+  assert.equal(phone.get("syncConflicts").length, 0);
+});
+
+test("the offline fallback number never goes below an invoice this device already has", async () => {
+  const { phone } = await setupWithOfflineInvoice15();
+  // Pulled invoices don't move the local counter (a restored desktop had it at 1).
+  assert.ok(phone.get("nextInvoiceNumber") <= 15);
+  assert.equal(phone.ctx.getNextLocalInvoiceNumber(), 16);
+});
