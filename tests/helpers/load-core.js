@@ -26,6 +26,7 @@ const CORE_FILES = [
   "state.js",
   "storage.js",
   "receipt-store.js",
+  "backend-supabase.js",
   "sync.js",
   "i18n.js",
   "projects.js",

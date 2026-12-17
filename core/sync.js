@@ -1,6 +1,6 @@
-// core/sync.js — the only file allowed to reference the global `supabase`
-// object (loaded via CDN UMD build in each shell) and the only file that
-// talks to the network for sync. core/sync-queue.js knows nothing about
+// core/sync.js — the only file (with core/auth.js and core/backend-supabase.js)
+// that uses the Supabase client, and the only file that talks to the
+// network for sync. core/sync-queue.js knows nothing about
 // Supabase; this file reads its queue and pushes/pulls against the tables
 // and RPC functions defined in migrations/001_worklogpro_schema.sql and
 // migrations/002_worklogpro_sync_rpc.sql — treated here as a fixed,
@@ -27,36 +27,12 @@
 //      nowhere to go server-side at all and simply stays device-local — see
 //      applyExpenseRow's comment.
 
-// The real project's values. If these are ever reset to placeholders,
-// isSupabaseConfigured() returns false and sync no-ops everywhere.
-// Safe to hardcode (not secret) — Supabase RLS is what actually protects
-// the data, same as every anon-key Supabase client.
-const SUPABASE_URL = "https://rawnbsszzdnoeeuzekce.supabase.co";
-const SUPABASE_ANON_KEY =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJhd25ic3N6emRub2VldXpla2NlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYwOTI3MzIsImV4cCI6MjEwMTY2ODczMn0.cbC5LHzuSZraVBjO52hT-Yw0y9LZS40cktVkFcz5Dgk";
-
-let _supabaseClient = null;
-let _supabaseConfigWarned = false;
-
-function isSupabaseConfigured() {
-  const configured =
-    !SUPABASE_URL.includes("YOUR-PROJECT-REF") &&
-    !SUPABASE_ANON_KEY.includes("YOUR-ANON-KEY");
-  if (!configured && !_supabaseConfigWarned) {
-    _supabaseConfigWarned = true;
-    console.warn(
-      "WorkLog Pro: Supabase sync is not configured — set SUPABASE_URL/SUPABASE_ANON_KEY in core/sync.js. Sync stays disabled until then.",
-    );
-  }
-  return configured;
-}
-
-function initSupabaseClient() {
-  if (!_supabaseClient && typeof supabase !== "undefined") {
-    _supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  }
-  return _supabaseClient;
-}
+// SUPABASE_URL/SUPABASE_ANON_KEY, isSupabaseConfigured() and
+// initSupabaseClient() now live in core/backend-supabase.js (loaded just
+// before this file), which owns the single Supabase client. Same global
+// names, so every call below works unchanged. See that file's header for
+// the backend contract and the plan to route all calls through
+// window.backend.
 
 function msToISO(ms) {
   if (ms === null || ms === undefined) return null;
