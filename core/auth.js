@@ -91,7 +91,7 @@ let _authStateResolved = false;
 // loadStoredData()/initProjectFlow(). Fire-and-forget from the caller's
 // point of view — DOMContentLoaded's handler isn't async.
 async function initAuthUI() {
-  if (!isSupabaseConfigured()) return;
+  if (!backendReady()) return;
   _lastKnownSession = await getSession();
   _authStateResolved = true;
   renderAuthSettings();
@@ -204,7 +204,7 @@ function computeSyncStatus() {
 function renderSyncStatus() {
   const containers = document.querySelectorAll("[data-sync-status]");
   if (containers.length === 0) return;
-  const configured = typeof isSupabaseConfigured === "function" && isSupabaseConfigured();
+  const configured = typeof backendReady === "function" && backendReady();
   const status = configured && _authStateResolved ? computeSyncStatus() : null;
 
   containers.forEach((el) => {

@@ -29,7 +29,7 @@
       // initProjectFlow()/initAuthUI(), rather than inlined in the
       // DOMContentLoaded handler below.
       async function runStartupGate() {
-        if (!isSupabaseConfigured()) {
+        if (typeof backendReady !== "function" || !backendReady()) {
           // Nothing to sign into — proceed immediately, exactly as
           // before this feature existed.
           initProjectFlow();

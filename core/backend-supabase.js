@@ -46,11 +46,14 @@
 //   "other"                    — anything else
 // No Supabase object or error code is meant to leave this file.
 //
-// Status: since phase 3 of the adapter work, nothing else in core/ touches
-// the Supabase client — sync.js, auth.js and invoicing.js all go through
-// window.backend. initSupabaseClient()/isSupabaseConfigured() stay global
-// only because other files still check isSupabaseConfigured() and tests
-// swap _supabaseClient for a fake.
+// Status (done 2026-12-17): nothing else in core/ touches the Supabase
+// client or isSupabaseConfigured() — sync.js, auth.js, invoicing.js and
+// ui.js only use window.backend (and sync.js's backendReady()). A new
+// backend is a backend-<name>.js that defines the same window.backend and
+// is loaded in place of this file. tests/helpers/fake-backend.js is an
+// in-memory implementation of this contract, used by the two-device tests.
+// initSupabaseClient()/_supabaseClient stay global so tests can swap in a
+// fake client.
 //
 // Must load after the Supabase CDN script and before core/sync.js.
 
