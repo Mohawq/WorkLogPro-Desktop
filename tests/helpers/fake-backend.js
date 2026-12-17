@@ -304,7 +304,7 @@ function createFakeServer({
 function createDevice(server, { userId = "u1", clockOffsetMs = 0 } = {}) {
   const h = loadCore();
   const { ctx } = h;
-  const state = { online: true, userId, nextOpId: 1, ops: [] };
+  const state = { online: true, userId, nextOpId: 1, nextRev: 1, ops: [] };
 
   // Date.now() inside this device's core/ reads the shared clock.
   ctx.__clockNow = () => server.clock.now() + clockOffsetMs;
@@ -323,6 +323,7 @@ function createDevice(server, { userId = "u1", clockOffsetMs = 0 } = {}) {
       record: copy(record),
       recordSyncId: record.syncId,
       queuedAt: Date.now(),
+      rev: `rev-${state.nextRev++}`,
     };
     if (existing) state.ops[state.ops.indexOf(existing)] = entry;
     else state.ops.push(entry);
@@ -332,6 +333,12 @@ function createDevice(server, { userId = "u1", clockOffsetMs = 0 } = {}) {
   ctx.countPendingOps = async () => state.ops.length;
   ctx.removePendingOp = async (opId) => {
     state.ops = state.ops.filter((o) => o.opId !== opId);
+  };
+  ctx.removePendingOpIfUnchanged = async (op) => {
+    const current = state.ops.find((o) => o.opId === op.opId);
+    if (!current || current.rev !== op.rev) return false;
+    state.ops = state.ops.filter((o) => o !== current);
+    return true;
   };
   ctx.clearAllPendingOps = async () => {
     state.ops = [];
