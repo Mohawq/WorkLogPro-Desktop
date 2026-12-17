@@ -325,7 +325,109 @@
       // four independent keys, so future changes to the stored shape can be migrated in
       // one place (see loadStoredData) instead of silently corrupting old users' data.
       let persistErrorAlerted = false;
+      // Set by loadStoredData() when the stored wt_state envelope exists
+      // but couldn't be read all the way through (unparseable JSON, or an
+      // exception partway through loading). null after a clean load.
+      //
+      // Why this matters: after a failed load the in-memory state is empty
+      // or partial, and the very next persistState() would write that over
+      // the original in one shot. A parse failure looks exactly like a
+      // fresh install (no projects, no logs), so the forced "create your
+      // first project" picker made that next save almost certain. So, on a
+      // failed load, an exact copy of the original string is first kept
+      // under its own localStorage key (UNREADABLE_BACKUP_PREFIX + time) —
+      // a standalone key like ONBOARDING_DISMISSED_KEY, not a wt_state
+      // field, so no schema bump. If that copy can't be written (storage
+      // full), persistState() refuses to write at all for this session:
+      // losing this session's edits beats destroying everything saved.
+      // Shape: { message, backupKey (string, or null if no copy could be
+      // kept), detectedAt }.
+      let loadFailure = null;
+      const UNREADABLE_BACKUP_PREFIX = "wt_state_unreadable_";
+      let persistBlockedAlerted = false;
+
+      // Keeps an exact copy of `raw` under its own key and returns that key,
+      // or null if it couldn't be stored. Reuses an existing copy with the
+      // same content, so relaunching on the same unreadable data doesn't
+      // pile up duplicates.
+      function backUpUnreadableState(raw) {
+        try {
+          for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (
+              key &&
+              key.startsWith(UNREADABLE_BACKUP_PREFIX) &&
+              localStorage.getItem(key) === raw
+            ) {
+              return key;
+            }
+          }
+          const key = UNREADABLE_BACKUP_PREFIX + Date.now();
+          localStorage.setItem(key, raw);
+          return localStorage.getItem(key) === raw ? key : null;
+        } catch (e) {
+          console.error("[storage] Could not keep a copy of the unreadable data:", e);
+          return null;
+        }
+      }
+
+      // Called from loadStoredData()'s catch. Only acts when there's an
+      // original envelope to protect.
+      function handleLoadFailure(error) {
+        let raw = null;
+        try {
+          raw = localStorage.getItem(STORAGE_KEY);
+        } catch (e) {
+          raw = null;
+        }
+        if (raw === null) return;
+
+        const backupKey = backUpUnreadableState(raw);
+        loadFailure = {
+          message: (error && error.message) || String(error),
+          backupKey,
+          detectedAt: Date.now(),
+        };
+        console.error(
+          backupKey
+            ? `[storage] Saved data could not be fully read. The original was copied to localStorage key "${backupKey}".`
+            : "[storage] Saved data could not be fully read, and no copy could be kept. Saving is turned OFF for this session so the original is not overwritten.",
+          error,
+        );
+        try {
+          alert(
+            backupKey
+              ? `WorkLog Pro could not fully read the data saved on this device (${loadFailure.message}).\n\nNothing was deleted: an exact copy of the original was kept on this device (storage key "${backupKey}").\n\nSome or all of your projects, shifts, expenses or invoices may be missing from the screen. Avoid creating new projects or records until the data is recovered.`
+              : `WorkLog Pro could not fully read the data saved on this device (${loadFailure.message}), and there was no room to keep a copy.\n\nTo protect the original, saving is turned OFF until you restart the app. Changes you make now will NOT be stored. Free up space or get the data recovered before continuing.`,
+          );
+        } catch (e) {
+          // alert() unavailable (e.g. tests) — the console.error above stands.
+        }
+      }
+
+      function getLoadFailure() {
+        return loadFailure;
+      }
+
       function persistState() {
+        if (loadFailure && !loadFailure.backupKey) {
+          // See loadFailure above: the original couldn't be backed up, so
+          // writing now would destroy it.
+          console.error(
+            "[storage] Not saving: the stored data could not be read or backed up, and saving would overwrite it.",
+          );
+          if (!persistBlockedAlerted) {
+            persistBlockedAlerted = true;
+            try {
+              alert(
+                "This change was NOT saved. WorkLog Pro could not read the data stored on this device, so saving is off to avoid overwriting it. Restart the app after freeing up space.",
+              );
+            } catch (e) {
+              // alert() unavailable — logged above.
+            }
+          }
+          return false;
+        }
         try {
           localStorage.setItem(
             STORAGE_KEY,
@@ -584,6 +686,7 @@
           }
         } catch (e) {
           console.error("Error loading stored data:", e);
+          handleLoadFailure(e);
         }
       }
 
