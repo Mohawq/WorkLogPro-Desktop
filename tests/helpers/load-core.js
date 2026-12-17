@@ -8,7 +8,9 @@
 // enqueueSyncOp() that records ops instead of writing to IndexedDB.
 //
 // Not loaded: core/sync-queue.js (IndexedDB) and core/auth.js (Supabase
-// auth + settings UI). Nothing under test needs them.
+// auth + settings UI). Nothing under test needs them. core/receipt-store.js
+// IS loaded, but no IndexedDB exists here: tests that exercise the receipt
+// migration replace putReceiptVerified()/discardReceipt() on ctx.
 "use strict";
 
 const fs = require("node:fs");
@@ -23,6 +25,7 @@ const CORE_DIR = path.join(__dirname, "..", "..", "core");
 const CORE_FILES = [
   "state.js",
   "storage.js",
+  "receipt-store.js",
   "sync.js",
   "i18n.js",
   "projects.js",
@@ -125,6 +128,8 @@ function loadCore(opts = {}) {
     clearInterval() {},
     Promise,
     structuredClone,
+    Blob,
+    atob,
     // Stand-in for core/sync-queue.js: record what would be queued.
     enqueueSyncOp: (table, record) => {
       queuedOps.push({ table, record: JSON.parse(JSON.stringify(record)) });
