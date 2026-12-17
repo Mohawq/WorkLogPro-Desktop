@@ -38,7 +38,9 @@
 // sync-queue.js changed.
 // v15: backend adapter phase 5 — auth.js and ui.js check backendReady()
 // instead of isSupabaseConfigured(); backend-supabase.js comment.
-const CACHE_NAME = "worklogpro-shell-v15";
+// v16: two sync fixes — sync-queue.js (removePendingOpIfUnchanged) and
+// sync.js (re-queue the running shift once a server blocker is gone).
+const CACHE_NAME = "worklogpro-shell-v16";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.

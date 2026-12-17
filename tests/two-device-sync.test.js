@@ -232,6 +232,7 @@ async function doubleClockIn() {
   phone.setOnline(true);
   await phone.sync(); // push hits the one-active rule, then the pull
   await phone.sync(); // pushes the set-aside shift's soft-delete
+  await phone.sync(); // the re-queued winner (scheduleSync() in the app)
   await laptop.sync();
   return ctx;
 }
@@ -247,15 +248,13 @@ test("two devices clocked in while offline: never two active rows, the loser is 
   assert.equal(laptop.queue().length, 0);
 });
 
-// KNOWN GAP (found by this suite, 2026-12-17, not fixed yet — fixing it
-// changes sync behavior and needs approval). The phone's push of its
-// winning shift is dropped from the queue as a "server-active" conflict.
-// The phone then soft-deletes the blocker itself (double clock-in path),
-// which clears that conflict, but nothing re-queues the phone's own shift.
-// Result: the laptop's shift is gone and the phone's running shift isn't
-// on the server, so no other device sees a running shift until the phone
-// clocks out.
-test("two devices clocked in while offline: the winning shift ends up on the server", { todo: "known gap: winner not re-queued" }, async () => {
+// Fixed 2026-12-17 (found by this suite): the phone's push of its winning
+// shift is dropped from the queue as a "server-active" conflict, and the
+// phone then soft-deletes the blocker itself. Nothing re-queued the
+// phone's own shift, so no device saw a running shift until clock-out.
+// requeueUnblockedRunningShift() in core/sync.js now pushes it again once
+// the blocker is gone.
+test("two devices clocked in while offline: the winning shift ends up on the server", async () => {
   const { server, laptop, phone } = await doubleClockIn();
   const winner = phone.get("currentShift").syncId;
   const row = server.row("shifts", winner);
@@ -368,15 +367,12 @@ test("the purge removes week-old soft-deletes, and tombstones outlive it", async
   assert.equal(laptop.get("pendingDeletions").filter((d) => d.table === "expenses").length, 1);
 });
 
-// KNOWN GAP (found by this suite, 2026-12-17, not fixed yet — the fix is
-// in the push queue and needs approval). The queue keeps one op per record:
-// a re-queue reuses the op's id (core/sync-queue.js). If a record is
-// edited again while its previous version is being pushed, pushPendingOps()
-// then removes that op id and takes the newer edit with it. The edit stays
-// in wt_state but never syncs until the record changes again or the next
-// sign-in's reconcile. Realistic case: Start Break tapped right after
-// Clock In, while the clock-in push is still in flight.
-test("an edit made while that record's push is in flight is not lost", { todo: "known gap: queue removal drops the newer edit" }, async () => {
+// Fixed 2026-12-17 (found by this suite). The queue keeps one op per
+// record: a re-queue reuses the op's id (core/sync-queue.js). An edit made
+// while the previous version was being pushed used to be removed with it
+// and never synced. pushPendingOps() now uses removePendingOpIfUnchanged().
+// Realistic case: Start Break tapped while the Clock In push is in flight.
+test("an edit made while that record's push is in flight is not lost", async () => {
   const { server, laptop } = await setup();
   const exp = addExpense(laptop, "Fuel", 30);
   const realUpsert = laptop.ctx.backend.upsert;

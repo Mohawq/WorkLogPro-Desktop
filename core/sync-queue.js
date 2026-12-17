@@ -58,6 +58,9 @@ async function enqueueSyncOp(table, record) {
     record,
     recordSyncId: record.syncId,
     queuedAt: getMsTimestamp(),
+    // New on every enqueue, so removePendingOpIfUnchanged() can tell
+    // whether the entry was replaced by a newer edit after it was read.
+    rev: `${getMsTimestamp()}-${Math.random().toString(36).slice(2, 10)}`,
   };
   if (existingKey !== undefined) entry.opId = existingKey;
   store.put(entry);
@@ -102,6 +105,33 @@ async function removePendingOp(opId) {
   tx.objectStore(PENDING_OPS_STORE).delete(opId);
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+// Removes a pushed op, but only if the queue still holds the version that
+// was pushed. A re-queue of the same record keeps the op's id (see
+// enqueueSyncOp()), so an edit made while its previous version was being
+// pushed lives under the same opId — removing by id alone would drop that
+// newer edit and it would never sync (found by tests/two-device-sync.test.js,
+// 2026-12-17: e.g. Start Break tapped while the Clock In push is in flight).
+// Entries queued before `rev` existed have none; those compare equal to an
+// op read without one. Resolves true if the op was removed.
+async function removePendingOpIfUnchanged(op) {
+  const db = await openSyncDb();
+  const tx = db.transaction(PENDING_OPS_STORE, "readwrite");
+  const store = tx.objectStore(PENDING_OPS_STORE);
+  let removed = false;
+  const req = store.get(op.opId);
+  req.onsuccess = () => {
+    const current = req.result;
+    if (!current) return; // already gone
+    if (current.rev !== op.rev) return; // replaced by a newer edit: keep it
+    store.delete(op.opId);
+    removed = true;
+  };
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve(removed);
     tx.onerror = () => reject(tx.error);
   });
 }

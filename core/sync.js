@@ -329,6 +329,12 @@ function applyShiftRow(row) {
   // or discarded it).
   if (row.deleted_at || row.status !== "active") {
     const before = syncConflicts.length;
+    const unblocked = syncConflicts.filter(
+      (c) =>
+        c.table === "shifts" &&
+        c.kind === "server-active" &&
+        c.otherId === row.id,
+    );
     syncConflicts = syncConflicts.filter(
       (c) =>
         !(
@@ -337,12 +343,30 @@ function applyShiftRow(row) {
             (c.kind === "server-active" && c.otherId === row.id))
         ),
     );
+    requeueUnblockedRunningShift(unblocked);
     if (syncConflicts.length !== before) {
       applyShiftRowCore(row, rowUpdated);
       return true;
     }
   }
   return applyShiftRowCore(row, rowUpdated);
+}
+
+// A "server-active" conflict means this device's running shift was never
+// pushed: the server refused it while another active row was in the way,
+// and the op was removed from the queue. Once that blocker is gone
+// (completed or deleted — by another device, by "Discard the server's
+// shift", or by this device's own double clock-in handling), push the
+// running shift again. Without this, after a double clock-in the winning
+// shift stayed off the server until clock-out, so no other device saw a
+// running shift (found by tests/two-device-sync.test.js, 2026-12-17).
+// Only ever the shift that is STILL this device's currentShift, so a
+// stale or discarded shift can't come back (see the 2026-12-02 incident
+// in pushOneOp()). Queued as-is, without restamping updatedAt.
+function requeueUnblockedRunningShift(unblockedConflicts) {
+  if (!currentShift || !currentShift.syncId) return;
+  if (!unblockedConflicts.some((c) => c.id === currentShift.syncId)) return;
+  enqueueSyncOp("shifts", currentShift).then(() => scheduleSync());
 }
 
 function applyShiftRowCore(row, rowUpdated) {
@@ -1044,7 +1068,9 @@ async function pushPendingOps() {
       if (outcome === "adopted-server" || outcome === "conflict") {
         result.changed = true;
       }
-      await removePendingOp(op.opId);
+      // Only if no newer edit of this record was queued meanwhile; if one
+      // was, it stays queued and pushes next cycle.
+      await removePendingOpIfUnchanged(op);
       if (op.record.deletedAt)
         markPendingDeletionSynced(op.table, op.record.id);
       anyApplied = true;
