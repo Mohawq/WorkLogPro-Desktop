@@ -4,7 +4,7 @@
 // I/O (that's storage.js), no window.platformAdapter use.
 
       // State Variables
-      const SCHEMA_VERSION = 7; // v7 adds logs[] mergedSyncIds — see migrateV6ToV7()
+      const SCHEMA_VERSION = 8; // v8 moves receipts to IndexedDB (expenses[].receiptId) — see migrateV7ToV8()
       const STORAGE_KEY = "wt_state";
       // Whether the user has made a first-run choice (sign in, or
       // explicitly "Continue without an account") on the sign-in-or-skip
@@ -264,6 +264,32 @@
         );
       }
 
+      // v7 -> v8: receipts move out of localStorage into IndexedDB
+      // (core/receipt-store.js). An expense's receipt is now
+      // { receiptId, fileName, fileType } with the Blob in IndexedDB, and
+      // no fileData. IndexedDB is async and this load path isn't, so this
+      // step only does the synchronous part:
+      //  - every expense gets receiptId (null unless already set). Its
+      //    fileData is LEFT IN PLACE here; migrateReceiptsToIndexedDB()
+      //    moves it after load, one receipt at a time, and only removes
+      //    fileData once the IndexedDB copy has been read back.
+      //  - pendingDeletions snapshots of deleted expenses drop fileData.
+      //    Those records are gone; their deletion push only needs the
+      //    id/project/dates, never the attachment (expenses have no file
+      //    columns server-side), so the bytes were just wasting quota.
+      function migrateV7ToV8() {
+        expenses = expenses.map((exp) =>
+          exp && typeof exp === "object"
+            ? { ...exp, receiptId: exp.receiptId || null }
+            : exp,
+        );
+        pendingDeletions = pendingDeletions.map((pd) => {
+          if (!pd || !pd.record || !("fileData" in pd.record)) return pd;
+          const { fileData, ...rest } = pd.record;
+          return { ...pd, record: rest };
+        });
+      }
+
       // One-time upgrade path for data written before STORAGE_KEY existed (four
       // separate wt_* keys). Folds them into the versioned envelope, then removes them
       // so this only ever runs once per install.
@@ -330,4 +356,4 @@
           "wt_expenses",
         ].forEach((key) => localStorage.removeItem(key));
       }
-
+

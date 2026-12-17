@@ -385,13 +385,16 @@
           .forEach((record) => {
             record.deletedAt = deletedAt;
             stampAndSync("expenses", record);
+            // Snapshot without the receipt bytes — see deleteExpense().
+            const { fileData, ...snapshot } = record;
             pendingDeletions.push({
               table: "expenses",
               id: record.id,
               deletedAt,
               synced: false,
-              record: { ...record },
+              record: snapshot,
             });
+            discardReceipt(record.receiptId);
           });
         expenses = expenses.filter((e) => e.projectId !== id);
 
@@ -546,4 +549,4 @@
         renderStats();
         renderLogsTable();
       }
-
+

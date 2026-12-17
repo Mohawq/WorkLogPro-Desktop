@@ -23,7 +23,10 @@
 // MIX of cache-first (stale) core files and network-fresh sync files, and
 // an offline launch couldn't load sync.js at all (ui.js then threw on
 // isSupabaseConfigured). Every core file now updates together, on bump.
-const CACHE_NAME = "worklogpro-shell-v9";
+//
+// v10: receipts moved to IndexedDB — adds core/receipt-store.js and
+// changes storage.js, state.js, ui.js, projects.js, sync.js, index.html.
+const CACHE_NAME = "worklogpro-shell-v10";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
@@ -34,6 +37,7 @@ const SHELL_ASSETS = [
   "mobile-nav.js",
   "./core/state.js",
   "./core/storage.js",
+  "./core/receipt-store.js",
   "./core/sync-queue.js",
   "./core/sync.js",
   "./core/auth.js",
