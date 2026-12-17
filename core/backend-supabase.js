@@ -46,10 +46,11 @@
 //   "other"                    — anything else
 // No Supabase object or error code is meant to leave this file.
 //
-// Phase 1 status: the adapter exists and owns the Supabase client, but
-// sync.js/auth.js/invoicing.js still call initSupabaseClient() directly
-// (it's defined here now, same global name). They move onto window.backend
-// in phases 2 and 3.
+// Status: since phase 3 of the adapter work, nothing else in core/ touches
+// the Supabase client — sync.js, auth.js and invoicing.js all go through
+// window.backend. initSupabaseClient()/isSupabaseConfigured() stay global
+// only because other files still check isSupabaseConfigured() and tests
+// swap _supabaseClient for a fake.
 //
 // Must load after the Supabase CDN script and before core/sync.js.
 
