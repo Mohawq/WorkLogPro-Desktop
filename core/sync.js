@@ -27,7 +27,8 @@
 //      go server-side at all and simply stays device-local — see
 //      applyExpenseRow's comment.
 
-// TODO: fill in with the real project values before sync can work at all.
+// The real project's values. If these are ever reset to placeholders,
+// isSupabaseConfigured() returns false and sync no-ops everywhere.
 // Safe to hardcode (not secret) — Supabase RLS is what actually protects
 // the data, same as every anon-key Supabase client.
 const SUPABASE_URL = "https://rawnbsszzdnoeeuzekce.supabase.co";
