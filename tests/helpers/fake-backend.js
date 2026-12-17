@@ -315,7 +315,14 @@ function createFakeServer({
  * @param {number} [opts.clockOffsetMs=0] this device's clock skew
  */
 function createDevice(server, { userId = "u1", clockOffsetMs = 0 } = {}) {
-  const h = loadCore();
+  // A server can bring its own client adapter (the Cloudflare harness loads
+  // core/backend-cloudflare.js against the real Worker); the fake server
+  // hands each device an in-memory window.backend instead.
+  const h = loadCore(
+    server.backendFile
+      ? { backendFile: server.backendFile, globals: server.deviceGlobals || {} }
+      : {},
+  );
   const { ctx } = h;
   const state = { online: true, userId, nextOpId: 1, nextRev: 1, ops: [] };
 
@@ -358,12 +365,17 @@ function createDevice(server, { userId = "u1", clockOffsetMs = 0 } = {}) {
   };
 
   const BackendError = ctx.__get("BackendError");
-  ctx.backend = server.backendFor(
-    () => state.userId,
-    BackendError,
-    () => state.online,
-  );
-  ctx.getSession = async () => (state.userId ? { userId: state.userId, email: null } : null);
+  if (server.attachDevice) {
+    server.attachDevice(h, { userId, isOnline: () => state.online });
+    ctx.getSession = () => ctx.backend.auth.getSession();
+  } else {
+    ctx.backend = server.backendFor(
+      () => state.userId,
+      BackendError,
+      () => state.online,
+    );
+    ctx.getSession = async () => (state.userId ? { userId: state.userId, email: null } : null);
+  }
   ctx.navigator.onLine = true;
   // Realtime catch-ups and orphan rows ask for a cycle; tests run cycles
   // explicitly, so just count the requests.
@@ -384,6 +396,7 @@ function createDevice(server, { userId = "u1", clockOffsetMs = 0 } = {}) {
     },
     signOut() {
       state.userId = null;
+      if (server.detachDevice) server.detachDevice(h);
     },
     /** One full sync cycle (push, pull, verify), like Sync Now. */
     sync: () => ctx.runSyncCycle(),
