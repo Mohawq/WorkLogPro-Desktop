@@ -95,3 +95,17 @@ export function requireUuid(value, field) {
 export function isUuid(value) {
   return typeof value === "string" && UUID_RE.test(value);
 }
+
+// The 101 response that hands a WebSocket to the client. Node (the tests)
+// can't build a Response with status 101, so tests pass env.TEST_UPGRADE
+// to receive the socket directly; the Workers runtime never sets it.
+export function upgradeResponse(env, webSocket, protocol) {
+  if (env && typeof env.TEST_UPGRADE === "function") {
+    return env.TEST_UPGRADE(webSocket, protocol);
+  }
+  return new Response(null, {
+    status: 101,
+    webSocket,
+    headers: { "Sec-WebSocket-Protocol": protocol },
+  });
+}

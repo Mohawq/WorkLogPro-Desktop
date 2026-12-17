@@ -19,13 +19,25 @@
 //   PUT  /v1/settings             -> { applied, row? }
 //   POST /v1/invoice-number       -> { number }
 //   GET  /v1/health               -> { ok }   (no auth; for deploy checks)
-// Realtime (Durable Object) comes in phase 2.
+//   GET  /v1/realtime             WebSocket upgrade, token as subprotocol
+//                                 (see realtime.js)
+//   HUB              Durable Object namespace (UserHub, realtime.js)
 
 import { CORS_HEADERS, HttpError, errorResponse, json, nowMs, readJson } from "./http.js";
 import * as auth from "./auth.js";
 import * as data from "./data.js";
+import * as realtime from "./realtime.js";
 
-async function route(request, env) {
+export { UserHub } from "./realtime.js";
+
+// Runs a broadcast after the response when the runtime allows it (ctx from
+// the Workers runtime), else inline (tests), so a test's next step sees it.
+async function afterWrite(ctx, promise) {
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(promise);
+  else await promise;
+}
+
+async function route(request, env, ctx) {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter(Boolean); // ["v1", ...]
   const method = request.method;
@@ -37,7 +49,11 @@ async function route(request, env) {
   if (a === "auth") {
     if (b === "signup" && method === "POST") return auth.signUp(request, env, await readJson(request));
     if (b === "signin" && method === "POST") return auth.signIn(request, env, await readJson(request));
-    if (b === "signout" && method === "POST") return auth.signOut(request, env);
+    if (b === "signout" && method === "POST") {
+      const ended = await auth.signOut(request, env);
+      if (ended) await afterWrite(ctx, realtime.revoke(env, ended.userId, ended.tokenHash));
+      return { ok: true };
+    }
     if (b === "session" && method === "GET") {
       const s = await auth.authenticate(request, env);
       return { user: { userId: s.userId, email: s.email } };
@@ -49,7 +65,9 @@ async function route(request, env) {
 
   if (a === "rows" && b && !c && method === "POST") {
     data.requireTable(b);
-    return data.upsert(env, userId, b, await readJson(request));
+    const result = await data.upsert(env, userId, b, await readJson(request));
+    if (result.applied) await afterWrite(ctx, realtime.broadcast(env, userId, b, result.row));
+    return result;
   }
   if (a === "rows" && b && c && method === "GET") {
     return { row: await data.getRow(env, userId, b, c) };
@@ -71,7 +89,11 @@ async function route(request, env) {
     return { row: await data.getUserSettings(env, userId) };
   }
   if (a === "settings" && method === "PUT") {
-    return data.upsertUserSettings(env, userId, await readJson(request));
+    const result = await data.upsertUserSettings(env, userId, await readJson(request));
+    if (result.applied) {
+      await afterWrite(ctx, realtime.broadcast(env, userId, "user_settings", result.row));
+    }
+    return result;
   }
   if (a === "invoice-number" && method === "POST") {
     return { number: await data.nextInvoiceNumber(env, userId) };
@@ -79,12 +101,17 @@ async function route(request, env) {
   throw new HttpError(404, "other", "Not found");
 }
 
-export async function handleFetch(request, env) {
+export async function handleFetch(request, env, ctx) {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
   try {
-    return json(await route(request, env));
+    const url = new URL(request.url);
+    if (url.pathname === "/v1/realtime" && request.method === "GET") {
+      const session = await auth.authenticateToken(env, realtime.tokenFromProtocols(request));
+      return await realtime.connect(request, env, session);
+    }
+    return json(await route(request, env, ctx));
   } catch (err) {
     return errorResponse(err);
   }
@@ -98,7 +125,7 @@ export async function handleScheduled(env, now = nowMs(env)) {
 }
 
 export default {
-  fetch: (request, env) => handleFetch(request, env),
+  fetch: (request, env, ctx) => handleFetch(request, env, ctx),
   scheduled: (event, env, ctx) => {
     ctx.waitUntil(handleScheduled(env, event.scheduledTime || Date.now()));
   },

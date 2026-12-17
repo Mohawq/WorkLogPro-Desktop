@@ -18,3 +18,14 @@ SIGNUP_ALLOWLIST = ""
 # rate-limit counters (03:15 UTC).
 [triggers]
 crons = ["15 3 * * *"]
+
+# Realtime: one UserHub Durable Object per user (cloudflare/src/realtime.js).
+# SQLite-backed, which is what the Workers Free plan allows. It stores
+# nothing; it only holds the user's open WebSockets.
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "UserHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserHub"]
