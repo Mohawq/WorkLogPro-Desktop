@@ -25,23 +25,74 @@
       // signatureImage in the state block / persistState).
       const SIGNATURE_MAX_BYTES = 1024 * 1024;
 
+      // Inline form errors, like a normal website: the field turns red and
+      // the message sits right under it, instead of a popup. The message
+      // element is created on first use (id "<inputId>Error"), so neither
+      // shell's markup needs it. anchor: element to put the message after
+      // (default: the input). An empty message clears the error. Unless
+      // options.keepOnInput, the error clears as soon as the field changes.
+      function setFieldError(input, message, anchor, options = {}) {
+        if (!input || !input.id) return;
+        const errId = `${input.id}Error`;
+        let el = document.getElementById(errId);
+        const after = anchor || input;
+        if (!el && message && typeof after.insertAdjacentHTML === "function") {
+          after.insertAdjacentHTML(
+            "afterend",
+            `<p id="${errId}" role="alert" class="hidden items-start gap-1.5 mt-1.5 text-xs font-medium text-destructive"></p>`,
+          );
+          el = document.getElementById(errId);
+        }
+        const on = !!message;
+        if (input.type !== "file") {
+          input.classList.toggle("border-destructive", on);
+          input.classList.toggle("ring-1", on);
+          input.classList.toggle("ring-destructive", on);
+          input.classList.toggle("bg-red-50", on);
+          input.classList.toggle("border-slate-300", !on);
+          input.setAttribute("aria-invalid", on ? "true" : "false");
+          if (on) input.setAttribute("aria-describedby", errId);
+        }
+        if (el) {
+          el.classList.toggle("hidden", !on);
+          el.classList.toggle("flex", on);
+          el.innerHTML = on
+            ? `<i class="fa-solid fa-circle-exclamation mt-0.5"></i><span>${escapeHtml(message)}</span>`
+            : "";
+        }
+        if (on && !options.keepOnInput && typeof input.addEventListener === "function") {
+          const clear = () => setFieldError(input, "", anchor);
+          input.addEventListener("input", clear, { once: true });
+          input.addEventListener("change", clear, { once: true });
+        }
+      }
+
+      function clearFieldError(id) {
+        setFieldError(document.getElementById(id), "");
+      }
+
       function handleSignatureUpload(event) {
         const file = event.target.files[0];
         if (!file) return;
 
+        const sigAnchor =
+          (event.target.closest && event.target.closest("label")) || event.target;
         if (!["image/png", "image/jpeg"].includes(file.type)) {
-          alert("Please upload a PNG or JPEG image.");
+          setFieldError(event.target, "Use a PNG or JPEG image.", sigAnchor);
           event.target.value = "";
           return;
         }
 
         if (file.size > SIGNATURE_MAX_BYTES) {
-          alert(
-            "Signature image is too large (max ~1MB). Please choose a smaller file.",
+          setFieldError(
+            event.target,
+            "This image is too large (max about 1 MB). Choose a smaller file.",
+            sigAnchor,
           );
           event.target.value = "";
           return;
         }
+        setFieldError(event.target, "", sigAnchor);
 
         const reader = new FileReader();
         reader.onload = function (e) {
@@ -90,6 +141,15 @@
           ? project.name
           : "";
         document.getElementById("invNumber").value = getNextLocalInvoiceNumber();
+        ["invNumber", "invRangeStart", "invRangeEnd"].forEach(clearFieldError);
+        const invNumberInput = document.getElementById("invNumber");
+        if (invNumberInput && !invNumberInput.dataset.clashCheck) {
+          invNumberInput.dataset.clashCheck = "1";
+          invNumberInput.addEventListener("input", () => {
+            const clash = findInvoiceUsingNumber(invNumberInput.value, null);
+            setFieldError(invNumberInput, clash ? invoiceNumberClashMessage(invNumberInput.value, clash) : "", null, { keepOnInput: true });
+          });
+        }
         document.getElementById("invDateIssued").value = new Date()
           .toISOString()
           .split("T")[0];
@@ -280,10 +340,23 @@
       function loadInvoiceRecordsForRange() {
         const startVal = document.getElementById("invRangeStart").value;
         const endVal = document.getElementById("invRangeEnd").value;
+        const startInput = document.getElementById("invRangeStart");
+        const endInput = document.getElementById("invRangeEnd");
+        // Both date fields share one row, so the message goes under the row.
+        const rangeRow = startInput && startInput.parentElement;
         if (!startVal || !endVal) {
-          alert("Choose a start and end date first.");
+          if (!startVal) setFieldError(startInput, "Choose a start date.");
+          if (!endVal) {
+            setFieldError(endInput, "Choose an end date.", startVal ? rangeRow : endInput);
+          }
           return;
         }
+        if (endVal < startVal) {
+          setFieldError(endInput, "The end date is before the start date.", rangeRow);
+          return;
+        }
+        setFieldError(startInput, "");
+        setFieldError(endInput, "", rangeRow);
 
         const rangeStart = new Date(`${startVal}T00:00:00`).getTime();
         const rangeEnd = new Date(`${endVal}T23:59:59`).getTime();
@@ -516,6 +589,13 @@
         if (invNumber === undefined) {
           invNumber = manualInvNumber || String(getNextLocalInvoiceNumber());
           numberSource = "local";
+          const clash = findInvoiceUsingNumber(invNumber, null);
+          if (clash) {
+            const field = document.getElementById("invNumber");
+            setFieldError(field, invoiceNumberClashMessage(invNumber, clash), null, { keepOnInput: true });
+            if (field && field.focus) field.focus();
+            return;
+          }
         }
 
         // Product Invoice: auto-create ONE manual line item via the same
@@ -1000,10 +1080,38 @@
         invoiceDraft.invoiceNumber =
           document.getElementById("pvInvoiceNumber").value;
         invoiceDraft.dateIssued = document.getElementById("pvDateIssued").value;
+        renderInvoiceNumberClashHint();
 
         const snapshot = buildInvoiceSnapshot(invoiceDraft);
         const html = generateInvoiceHTML(snapshot, invoiceDraft.language);
         document.getElementById("invoicePreviewFrame").srcdoc = html;
+      }
+
+      // Warns under the preview's Invoice Number field while typing, as
+      // soon as the number is used by another invoice. Export still asks
+      // before using it (exportInvoiceToPDF()); this just says so earlier.
+      // Created here rather than in both shells' markup.
+      function invoiceNumberClashMessage(number, clash) {
+        return `#${String(number).trim()} is already used by another invoice (${clash.dateIssued || "no date"}${clash.exported === false ? ", unsent draft" : ""}). Choose another number.`;
+      }
+
+      function renderInvoiceNumberClashHint() {
+        const input = document.getElementById("pvInvoiceNumber");
+        if (!input || !invoiceDraft) return null;
+        const value = String(invoiceDraft.invoiceNumber || "").trim();
+        // Re-exporting with the number it already has is always fine (e.g.
+        // an invoice kept with "Keep both numbers"): only a new or changed
+        // number is checked.
+        const saved = invoices.find((inv) => inv.id === invoiceDraft.savedInvoiceId);
+        const unchanged = !!saved && String(saved.invoiceNumber).trim() === value;
+        const clash = unchanged ? null : findInvoiceUsingNumber(value, invoiceDraft.savedInvoiceId);
+        const message = !value
+          ? "Enter an invoice number."
+          : clash
+            ? invoiceNumberClashMessage(value, clash)
+            : "";
+        setFieldError(input, message, null, { keepOnInput: true });
+        return message || null;
       }
 
       // Builds the fully self-contained invoice document (inline styles, no
@@ -1304,16 +1412,12 @@
 
           // Last check before a number reaches a customer: typed in the
           // Create form or the preview, or picked offline.
-          const clash = findInvoiceUsingNumber(
-            invoiceDraft.invoiceNumber,
-            invoiceDraft.savedInvoiceId,
-          );
-          if (
-            clash &&
-            !confirm(
-              `Invoice #${invoiceDraft.invoiceNumber} is already used by another invoice (${clash.dateIssued || "no date"}${clash.exported === false ? ", unsent draft" : ""}).\n\nExport with the same number anyway? Choose Cancel to change the number first.`,
-            )
-          ) {
+          // Blocked, not just warned: the field shows why, in red, and gets
+          // focus. A duplicate that really must stay goes through Sync
+          // Conflicts' "Keep both numbers" instead.
+          if (renderInvoiceNumberClashHint()) {
+            const field = document.getElementById("pvInvoiceNumber");
+            if (field && field.focus) field.focus();
             return;
           }
 
