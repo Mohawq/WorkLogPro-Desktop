@@ -197,3 +197,65 @@ test("payout does not clamp to 0 when paid invoice totals exceed recorded earnin
   });
   assert.equal(payout(h), 70);
 });
+
+// ---------------------------------------------------------------------
+// getInvoiceCoverage (Create Invoice picker): no double invoicing.
+// Background: 2026-12-17, Total Payout Due ($192) and the Create Invoice
+// range search ($151) disagreed, and the picker re-offered shifts that an
+// earlier, still-unpaid invoice had already billed.
+// ---------------------------------------------------------------------
+
+// Maps don't survive call()'s plain copy, so use ctx directly.
+const coverage = (h) => h.ctx.getInvoiceCoverage("pA");
+const billed = (h) => {
+  const c = coverage(h);
+  return { logs: [...c.logs.keys()].sort(), expenses: [...c.expenses.keys()].sort() };
+};
+
+test("picker: an UNPAID exported invoice still counts as billed (no double invoicing)", () => {
+  const h = payoutSetup({
+    invoices: [{
+      projectId: "pA", paid: false, exported: true, invoiceNumber: 14,
+      lineItems: [
+        { type: "work", sourceLogSyncId: "log-1", amount: 60 },
+        { type: "expense", sourceExpenseSyncId: "exp-2", description: "Taxi", amount: 15 },
+      ],
+    }],
+  });
+  assert.deepEqual(billed(h), { logs: [1], expenses: [11] });
+  const c = coverage(h);
+  assert.equal(c.logs.get(1).invoiceNumber, 14, "knows which invoice covers it");
+  // ...while Total Payout Due still counts them as owed until paid
+  assert.equal(payout(h), 130);
+});
+
+test("picker: a never-exported draft or a deleted invoice bills nothing", () => {
+  const h = payoutSetup({
+    invoices: [
+      { projectId: "pA", exported: false, lineItems: [{ type: "work", sourceLogSyncId: "log-1" }] },
+      { projectId: "pA", exported: true, deletedAt: 5, lineItems: [{ type: "work", sourceLogSyncId: "log-2" }] },
+    ],
+  });
+  assert.deepEqual(billed(h), { logs: [], expenses: [] });
+});
+
+test("picker: another project's invoice bills nothing here", () => {
+  const h = payoutSetup({
+    invoices: [{ projectId: "pB", exported: true, lineItems: [{ type: "work", sourceLogSyncId: "log-1" }] }],
+  });
+  assert.deepEqual(billed(h), { logs: [], expenses: [] });
+});
+
+test("picker and payout share matching: legacy date-only and title+amount lines", () => {
+  const h = payoutSetup({
+    invoices: [{
+      projectId: "pA", exported: true, paid: true,
+      lineItems: [
+        { type: "work", date: "2026-12-02", amount: 40 },
+        { type: "expense", description: "Taxi", amount: 15 },
+      ],
+    }],
+  });
+  assert.deepEqual(billed(h), { logs: [2], expenses: [10] });
+  assert.equal(payout(h), 60 + 15);
+});

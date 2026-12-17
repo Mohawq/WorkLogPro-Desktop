@@ -38,7 +38,9 @@
 // sync-queue.js changed.
 // v15: backend adapter phase 5 — auth.js and ui.js check backendReady()
 // instead of isSupabaseConfigured(); backend-supabase.js comment.
-const CACHE_NAME = "worklogpro-shell-v15";
+// v16: Create Invoice hides already-invoiced items — invoicing.js and ui.js
+// changed.
+const CACHE_NAME = "worklogpro-shell-v16";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.

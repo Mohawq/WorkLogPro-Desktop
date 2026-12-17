@@ -305,37 +305,60 @@
           return !isNaN(t) && t >= rangeStart && t <= rangeEnd;
         });
 
-        const shiftList = document.getElementById("invShiftChecklist");
-        shiftList.innerHTML =
-          matchingLogs.length === 0
-            ? '<p class="text-xs text-slate-400 italic">No shifts in this range.</p>'
-            : matchingLogs
-                .map((log) => {
-                  const hrs = (
-                    (Number(log.netDurationMs) || 0) /
-                    (1000 * 60 * 60)
-                  ).toFixed(2);
-                  return `
-                    <label class="flex items-center gap-2 py-1.5 text-xs text-slate-600">
-                      <input type="checkbox" class="inv-shift-check" value="${log.id}" checked onchange="recomputeProductInvoiceAmount()" />
-                      <span class="flex-1">${escapeHtml(log.date || "")} — ${hrs} hrs — ${escapeHtml(log.notes || "Normal Shift")}</span>
-                    </label>`;
-                })
-                .join("");
+        // Anything already on an exported invoice (paid or unpaid, not
+        // deleted) is billed — it's hidden from the main list so it can't
+        // be invoiced twice. It's still reachable, unchecked, under "Show N
+        // already invoiced": old invoice lines only recorded a date, so a
+        // shift worked after a day was billed mid-day also looks covered.
+        // Same matching rules as Total Payout Due — getInvoiceCoverage()
+        // in core/ui.js.
+        const coverage = getInvoiceCoverage(activeProjectId);
+        const invoiceLabel = (inv) =>
+          inv && inv.invoiceNumber ? `#${inv.invoiceNumber}` : "an earlier invoice";
 
-        const expenseList = document.getElementById("invExpenseChecklist");
-        expenseList.innerHTML =
-          matchingExpenses.length === 0
-            ? '<p class="text-xs text-slate-400 italic">No expenses in this range.</p>'
-            : matchingExpenses
-                .map(
-                  (exp) => `
-                    <label class="flex items-center gap-2 py-1.5 text-xs text-slate-600">
-                      <input type="checkbox" class="inv-expense-check" value="${exp.id}" checked onchange="recomputeProductInvoiceAmount()" />
-                      <span class="flex-1">${escapeHtml(exp.date || "")} — ${escapeHtml(exp.title)} — $${(Number(exp.amount) || 0).toFixed(2)}</span>
-                    </label>`,
-                )
-                .join("");
+        const shiftRow = (log, billedBy) => {
+          const hrs = ((Number(log.netDurationMs) || 0) / (1000 * 60 * 60)).toFixed(2);
+          return `
+                    <label class="flex items-center gap-2 py-1.5 text-xs ${billedBy ? "text-slate-400" : "text-slate-600"}">
+                      <input type="checkbox" class="inv-shift-check" value="${log.id}" ${billedBy ? "" : "checked"} onchange="recomputeProductInvoiceAmount()" />
+                      <span class="flex-1">${escapeHtml(log.date || "")} — ${hrs} hrs — ${escapeHtml(log.notes || "Normal Shift")}${billedBy ? ` — on invoice ${escapeHtml(invoiceLabel(billedBy))}` : ""}</span>
+                    </label>`;
+        };
+        const expenseRow = (exp, billedBy) => `
+                    <label class="flex items-center gap-2 py-1.5 text-xs ${billedBy ? "text-slate-400" : "text-slate-600"}">
+                      <input type="checkbox" class="inv-expense-check" value="${exp.id}" ${billedBy ? "" : "checked"} onchange="recomputeProductInvoiceAmount()" />
+                      <span class="flex-1">${escapeHtml(exp.date || "")} — ${escapeHtml(exp.title)} — $${(Number(exp.amount) || 0).toFixed(2)}${billedBy ? ` — on invoice ${escapeHtml(invoiceLabel(billedBy))}` : ""}</span>
+                    </label>`;
+
+        const renderPickerList = (records, coveredMap, rowFn, emptyText) => {
+          const fresh = records.filter((r) => !coveredMap.has(r.id));
+          const billed = records.filter((r) => coveredMap.has(r.id));
+          let html =
+            fresh.length === 0
+              ? `<p class="text-xs text-slate-400 italic">${emptyText}</p>`
+              : fresh.map((r) => rowFn(r, null)).join("");
+          if (billed.length > 0) {
+            html += `
+                    <details class="mt-1">
+                      <summary class="py-3 text-xs text-slate-500 cursor-pointer select-none">Show ${billed.length} already invoiced</summary>
+                      ${billed.map((r) => rowFn(r, coveredMap.get(r.id))).join("")}
+                    </details>`;
+          }
+          return html;
+        };
+
+        document.getElementById("invShiftChecklist").innerHTML = renderPickerList(
+          matchingLogs,
+          coverage.logs,
+          shiftRow,
+          "No uninvoiced shifts in this range.",
+        );
+        document.getElementById("invExpenseChecklist").innerHTML = renderPickerList(
+          matchingExpenses,
+          coverage.expenses,
+          expenseRow,
+          "No uninvoiced expenses in this range.",
+        );
 
         document.getElementById("invRecordsPicker").classList.remove("hidden");
         // Checkboxes start checked, so the calculated amount (if Product
