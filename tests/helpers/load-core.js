@@ -97,6 +97,8 @@ function makeDocument() {
 /**
  * @param {object} [opts]
  * @param {object} [opts.localStorage] initial localStorage contents (key -> string)
+ * @param {string} [opts.backendFile] core/ file to load instead of backend-supabase.js
+ * @param {object} [opts.globals] extra globals set before core/ loads
  * @returns harness with get/set for core's script-scope state
  */
 function loadCore(opts = {}) {
@@ -137,13 +139,22 @@ function loadCore(opts = {}) {
       return Promise.resolve();
     },
   };
+  // Globals a test needs in place before core/ loads (e.g. the
+  // Cloudflare adapter's WORKLOGPRO_API_URL).
+  Object.assign(sandbox, opts.globals || {});
   sandbox.window = sandbox;
   sandbox.addEventListener = () => {};
   sandbox.removeEventListener = () => {};
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  for (const file of CORE_FILES) {
+  // opts.backendFile swaps the backend adapter (e.g. backend-cloudflare.js
+  // for the Cloudflare contract tests). Only one adapter is ever loaded:
+  // both declare BackendError.
+  const files = CORE_FILES.map((f) =>
+    f === "backend-supabase.js" && opts.backendFile ? opts.backendFile : f,
+  );
+  for (const file of files) {
     const full = path.join(CORE_DIR, file);
     vm.runInContext(fs.readFileSync(full, "utf8"), ctx, { filename: full });
   }

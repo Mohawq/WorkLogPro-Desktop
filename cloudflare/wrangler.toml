@@ -1,0 +1,20 @@
+# WorkLog Pro API on Cloudflare Workers. Not deployed yet: phase 3 of the
+# Cloudflare move fills in database_id after `wrangler d1 create`.
+# Run wrangler from this folder (cloudflare/).
+name = "worklogpro-api"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "worklogpro"
+database_id = "REPLACE-AFTER-wrangler-d1-create"
+
+[vars]
+# Emails allowed to create an account (comma-separated). Empty = closed.
+SIGNUP_ALLOWLIST = ""
+
+# Daily purge of week-old soft-deletes, expired sessions and old
+# rate-limit counters (03:15 UTC).
+[triggers]
+crons = ["15 3 * * *"]
