@@ -1405,7 +1405,41 @@
           updatedAt: now,
         };
 
-        if (existingIdx !== -1) {
+        const priorRecord = existingIdx !== -1 ? invoices[existingIdx] : null;
+        // Renumbering an invoice that already has a server row: the live
+        // upsert_invoice never updates invoice_number after the first
+        // insert (see migration 007's header), so the new number would
+        // stay local while every other device keeps the old one. Instead
+        // the old row is soft-deleted and the invoice is saved as a new
+        // record (new id + syncId) under the new number. Paid status,
+        // createdAt and line items carry over; the old conflict entry and
+        // any "keep both numbers" flag go with the old row.
+        const isRenumber =
+          !!priorRecord &&
+          !!priorRecord.syncId &&
+          String(record.invoiceNumber).trim() !== String(priorRecord.invoiceNumber).trim();
+
+        if (isRenumber) {
+          const tombstone = { ...priorRecord, deletedAt: getMsTimestamp() };
+          stampAndSync("invoices", tombstone);
+          pendingDeletions.push({
+            table: "invoices",
+            id: priorRecord.id,
+            deletedAt: tombstone.deletedAt,
+            synced: false,
+            record: { ...tombstone },
+          });
+          clearSyncConflict("invoices", priorRecord.id);
+          let newId = Date.now();
+          while (invoices.some((inv) => inv.id === newId)) newId += 1;
+          record.id = newId;
+          // "manual": chosen by the user, so never auto-renumbered
+          // (reconcile and export only renumber "local").
+          record.numberSource = "manual";
+          record.allowDuplicateNumber = false;
+          invoices[existingIdx] = record;
+          invoiceDraft.savedInvoiceId = record.id;
+        } else if (existingIdx !== -1) {
           // Preserve the existing syncId so this push updates the same
           // server row rather than stampAndSync minting a fresh one below.
           record.syncId = invoices[existingIdx].syncId;

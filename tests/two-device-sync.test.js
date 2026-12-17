@@ -427,3 +427,36 @@ test("the offline fallback number never goes below an invoice this device alread
   assert.ok(phone.get("nextInvoiceNumber") <= 15);
   assert.equal(phone.ctx.getNextLocalInvoiceNumber(), 16);
 });
+
+// Renumbering a synced invoice (the fix for the second #15). The server
+// never updates invoice_number after the first insert, so the old row is
+// soft-deleted and the invoice saved again under a new syncId.
+test("renumbering an exported, paid invoice reaches the server and the other device", async () => {
+  const { server, laptop, phone } = await setup();
+  const old = addInvoice(laptop, 15, { exported: true });
+  old.paid = true;
+  old.paidAt = "2026-11-25T10:00:00.000Z";
+  old.allowDuplicateNumber = true;
+  laptop.ctx.persistState();
+  await laptop.sync();
+  await phone.sync();
+
+  laptop.ctx.reopenInvoice(old.id);
+  const draft = laptop.ctx.__get("invoiceDraft");
+  draft.invoiceNumber = "17";
+  laptop.ctx.saveInvoiceRecord(laptop.ctx.buildInvoiceSnapshot(draft), { exported: true });
+  await laptop.sync();
+  await phone.sync();
+
+  assert.ok(server.row("invoices", old.syncId).deleted_at, "old row soft-deleted");
+  const live = server.all("invoices").filter((r) => !r.deleted_at);
+  assert.deepEqual(live.map((r) => r.invoice_number), [17]);
+  for (const device of [laptop, phone]) {
+    const invs = device.get("invoices");
+    assert.equal(invs.length, 1);
+    assert.equal(String(invs[0].invoiceNumber), "17");
+    assert.equal(invs[0].paid, true);
+    assert.equal(invs[0].allowDuplicateNumber, false);
+  }
+  assert.equal(laptop.get("invoices")[0].numberSource, "manual");
+});
