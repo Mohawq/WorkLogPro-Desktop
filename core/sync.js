@@ -924,6 +924,11 @@ async function resolveDeletedOnlyNumberClash(localId) {
   }
   const inv = invoices.find((i) => i.id === localId);
   if (!inv || inv.deletedAt) return false;
+  // Already flagged and the server still refused it: the flag didn't help,
+  // so flagging and re-queueing again would just repeat the same push
+  // every cycle — sync never settles (found 2026-12-17). Leave it as a
+  // normal conflict for the user.
+  if (inv.allowDuplicateNumber) return false;
   const number = parseInt(inv.invoiceNumber, 10);
   if (!Number.isFinite(number)) return false;
   let rows;
