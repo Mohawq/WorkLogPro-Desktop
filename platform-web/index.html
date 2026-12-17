@@ -1877,8 +1877,10 @@
     <script src="mobile-nav.js"></script>
     <script>
       window.platformAdapter = {
+        // Shares a real PDF where the browser can share files (iPhone,
+        // Android), else falls back to the print dialog — pdf-export.js.
         exportPDF: (html, suggestedFileName) =>
-          webPrintExport(html, suggestedFileName),
+          webExportPDF(html, suggestedFileName),
       };
 
       // PWA installability + basic repeat-visit caching. No offline data
