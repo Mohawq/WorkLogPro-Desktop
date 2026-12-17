@@ -730,7 +730,7 @@
             <button
               type="button"
               id="logsHistoryToggle"
-              onclick="toggleLogsHistory()"
+              onclick="toggleCollapsibleSection('logsHistory')"
               aria-expanded="true"
               aria-controls="logsHistoryBody"
               class="w-full flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
@@ -800,14 +800,36 @@
           <div
             class="p-6 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4"
           >
-            <div>
-              <h2 class="text-lg font-bold text-slate-800">
-                Reimbursable Expenses & Invoices
-              </h2>
-              <p class="text-xs text-slate-400">
-                Out-of-pocket payments and attached receipts/bills
-              </p>
-            </div>
+            <button
+              type="button"
+              id="expensesSectionToggle"
+              onclick="toggleCollapsibleSection('expensesSection')"
+              aria-expanded="true"
+              aria-controls="expensesSectionBody"
+              class="w-full sm:flex-1 flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <div>
+                <h2 class="text-lg font-bold text-slate-800">
+                  Reimbursable Expenses & Invoices
+                  <span
+                    id="expensesSectionCount"
+                    class="ml-2 align-middle text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5"
+                  ></span>
+                </h2>
+                <p class="text-xs text-slate-400">
+                  Out-of-pocket payments and attached receipts/bills
+                </p>
+              </div>
+              <span
+                class="flex items-center gap-2 text-xs font-semibold text-slate-500 shrink-0"
+              >
+                <span id="expensesSectionToggleLabel">Hide</span>
+                <i
+                  id="expensesSectionChevron"
+                  class="fa-solid fa-chevron-up transition-transform"
+                ></i>
+              </span>
+            </button>
             <button
               onclick="openCreateInvoiceModal()"
               class="px-3 py-1.5 bg-primary hover:bg-primary/90 text-white text-xs font-semibold rounded-xl transition flex items-center gap-2"
@@ -816,6 +838,7 @@
             </button>
           </div>
 
+          <div id="expensesSectionBody">
           <div class="overflow-x-auto">
             <table class="w-full text-left text-sm text-slate-600">
               <thead
@@ -842,6 +865,7 @@
               No expense records or bills added yet.
             </p>
           </div>
+          </div>
         </div>
 
         <!-- Invoice History Table -->
@@ -851,16 +875,39 @@
           <div
             class="p-6 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4"
           >
-            <div>
-              <h2 class="text-lg font-bold text-slate-800">
-                Invoice History
-              </h2>
-              <p class="text-xs text-slate-400">
-                Previously generated client invoices
-              </p>
-            </div>
+            <button
+              type="button"
+              id="invoicesSectionToggle"
+              onclick="toggleCollapsibleSection('invoicesSection')"
+              aria-expanded="true"
+              aria-controls="invoicesSectionBody"
+              class="w-full flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <div>
+                <h2 class="text-lg font-bold text-slate-800">
+                  Invoice History
+                  <span
+                    id="invoicesSectionCount"
+                    class="ml-2 align-middle text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5"
+                  ></span>
+                </h2>
+                <p class="text-xs text-slate-400">
+                  Previously generated client invoices
+                </p>
+              </div>
+              <span
+                class="flex items-center gap-2 text-xs font-semibold text-slate-500 shrink-0"
+              >
+                <span id="invoicesSectionToggleLabel">Hide</span>
+                <i
+                  id="invoicesSectionChevron"
+                  class="fa-solid fa-chevron-up transition-transform"
+                ></i>
+              </span>
+            </button>
           </div>
 
+          <div id="invoicesSectionBody">
           <div class="overflow-x-auto">
             <table class="w-full text-left text-sm text-slate-600">
               <thead
@@ -885,6 +932,7 @@
           <div id="emptyInvoiceState" class="p-8 text-center text-slate-400">
             <i class="fa-solid fa-file-invoice text-3xl mb-2 text-slate-300"></i>
             <p class="text-sm font-medium">No invoices created yet.</p>
+          </div>
           </div>
         </div>
       </section>
@@ -1659,18 +1707,39 @@
          Electron API) directly; they call window.platformAdapter instead.
          window.invoiceAPI itself comes from preload.js via contextBridge. -->
     <script>
-      // Collapsible Time Card History (desktop shell only, UI state only).
-      // The open/closed choice is remembered in its own localStorage key,
-      // like ONBOARDING_DISMISSED_KEY: never part of wt_state, never synced,
-      // so no schema bump. core/ui.js keeps rendering into #logsTableBody /
-      // #emptyState unchanged; this only shows or hides their wrapper.
-      const LOGS_HISTORY_COLLAPSED_KEY = "wt_ui_logs_history_collapsed";
+      // Collapsible desktop sections (desktop shell only, UI state only):
+      // Time Card History, Expenses and Invoice History. Each section's
+      // open/closed choice is remembered in its own localStorage key, like
+      // ONBOARDING_DISMISSED_KEY: never part of wt_state, never synced, so no
+      // schema bump. core/ keeps rendering into the same tbody/empty-state
+      // ids unchanged; this only shows or hides their wrapper (<name>Body)
+      // and keeps a row-count badge (<name>Count) in the header.
+      const COLLAPSIBLE_SECTIONS = {
+        logsHistory: {
+          storageKey: "wt_ui_logs_history_collapsed",
+          tbodyId: "logsTableBody",
+          one: "entry",
+          many: "entries",
+        },
+        expensesSection: {
+          storageKey: "wt_ui_expenses_collapsed",
+          tbodyId: "expensesTableBody",
+          one: "expense",
+          many: "expenses",
+        },
+        invoicesSection: {
+          storageKey: "wt_ui_invoice_history_collapsed",
+          tbodyId: "invoiceHistoryBody",
+          one: "invoice",
+          many: "invoices",
+        },
+      };
 
-      function applyLogsHistoryCollapsed(collapsed) {
-        const body = document.getElementById("logsHistoryBody");
-        const btn = document.getElementById("logsHistoryToggle");
-        const label = document.getElementById("logsHistoryToggleLabel");
-        const chevron = document.getElementById("logsHistoryChevron");
+      function applySectionCollapsed(name, collapsed) {
+        const body = document.getElementById(name + "Body");
+        const btn = document.getElementById(name + "Toggle");
+        const label = document.getElementById(name + "ToggleLabel");
+        const chevron = document.getElementById(name + "Chevron");
         if (!body || !btn) return;
         body.classList.toggle("hidden", collapsed);
         btn.setAttribute("aria-expanded", String(!collapsed));
@@ -1678,40 +1747,46 @@
         if (chevron) chevron.classList.toggle("rotate-180", collapsed);
       }
 
-      function toggleLogsHistory() {
-        const collapsed = !document
-          .getElementById("logsHistoryBody")
-          .classList.contains("hidden");
+      function toggleCollapsibleSection(name) {
+        const cfg = COLLAPSIBLE_SECTIONS[name];
+        const body = document.getElementById(name + "Body");
+        if (!cfg || !body) return;
+        const collapsed = !body.classList.contains("hidden");
         try {
-          localStorage.setItem(LOGS_HISTORY_COLLAPSED_KEY, collapsed ? "1" : "0");
+          localStorage.setItem(cfg.storageKey, collapsed ? "1" : "0");
         } catch (e) {
           // Storage full: still toggle for this session.
         }
-        applyLogsHistoryCollapsed(collapsed);
+        applySectionCollapsed(name, collapsed);
       }
 
-      function updateLogsHistoryCount() {
-        const tbody = document.getElementById("logsTableBody");
-        const badge = document.getElementById("logsHistoryCount");
+      function updateSectionCount(name) {
+        const cfg = COLLAPSIBLE_SECTIONS[name];
+        const tbody = document.getElementById(cfg.tbodyId);
+        const badge = document.getElementById(name + "Count");
         if (!tbody || !badge) return;
         const n = tbody.children.length;
-        badge.textContent = n === 1 ? "1 entry" : n + " entries";
+        badge.textContent = n + " " + (n === 1 ? cfg.one : cfg.many);
         badge.classList.toggle("hidden", n === 0);
       }
 
       document.addEventListener("DOMContentLoaded", () => {
-        let collapsed = false;
-        try {
-          collapsed = localStorage.getItem(LOGS_HISTORY_COLLAPSED_KEY) === "1";
-        } catch (e) {}
-        applyLogsHistoryCollapsed(collapsed);
-        const tbody = document.getElementById("logsTableBody");
-        if (tbody) {
-          new MutationObserver(updateLogsHistoryCount).observe(tbody, {
-            childList: true,
-          });
-          updateLogsHistoryCount();
-        }
+        Object.keys(COLLAPSIBLE_SECTIONS).forEach((name) => {
+          const cfg = COLLAPSIBLE_SECTIONS[name];
+          let collapsed = false;
+          try {
+            collapsed = localStorage.getItem(cfg.storageKey) === "1";
+          } catch (e) {}
+          applySectionCollapsed(name, collapsed);
+          const tbody = document.getElementById(cfg.tbodyId);
+          if (tbody) {
+            new MutationObserver(() => updateSectionCount(name)).observe(
+              tbody,
+              { childList: true },
+            );
+            updateSectionCount(name);
+          }
+        });
       });
 
       window.platformAdapter = {
