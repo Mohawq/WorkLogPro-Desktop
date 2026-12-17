@@ -75,6 +75,12 @@
       // Load persisted state on startup
       window.addEventListener("DOMContentLoaded", async () => {
         loadStoredData();
+        // Receipts still in localStorage (pre-v8 data) move to IndexedDB in
+        // the background; nothing waits on it. See core/receipt-store.js.
+        requestPersistentStorage();
+        migrateReceiptsToIndexedDB().then((moved) => {
+          if (moved) renderUI();
+        });
         await runStartupGate();
         initAuthUI(); // async — checks session, renders settings-sheet auth state, kicks off first sync cycle if already signed in
         updateClock();
@@ -503,30 +509,41 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
           category: categoryVal,
           fileName: null,
           fileType: null,
-          fileData: null,
+          receiptId: null,
         };
 
-        if (fileInput.files && fileInput.files[0]) {
-          const file = fileInput.files[0];
-          const reader = new FileReader();
-          reader.onload = function (evt) {
-            newExpense.fileName = file.name;
-            newExpense.fileType = file.type;
-            newExpense.fileData = evt.target.result;
-
-            stampAndSync("expenses", newExpense);
-            expenses.unshift(newExpense);
-            saveExpenses();
-            renderUI();
-            toggleExpenseModal();
-          };
-          reader.readAsDataURL(file);
-        } else {
+        const finish = () => {
           stampAndSync("expenses", newExpense);
           expenses.unshift(newExpense);
           saveExpenses();
           renderUI();
           toggleExpenseModal();
+        };
+
+        if (fileInput.files && fileInput.files[0]) {
+          const file = fileInput.files[0];
+          newExpense.fileName = file.name;
+          newExpense.fileType = file.type || null;
+          // Receipt goes to IndexedDB (core/receipt-store.js), not into
+          // wt_state. If IndexedDB can't take it, fall back to the old
+          // data-URL-in-localStorage shape so the upload is never lost.
+          const receiptId = generateUUID();
+          putReceiptVerified(receiptId, file, file.name, file.type)
+            .then(() => {
+              newExpense.receiptId = receiptId;
+              finish();
+            })
+            .catch((err) => {
+              console.error("WorkLog Pro: receipt not stored in IndexedDB, keeping it in localStorage:", err);
+              const reader = new FileReader();
+              reader.onload = function (evt) {
+                newExpense.fileData = evt.target.result;
+                finish();
+              };
+              reader.readAsDataURL(file);
+            });
+        } else {
+          finish();
         }
       }
 
@@ -550,7 +567,7 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
 
           let fileButtonHtml =
             '<span class="text-slate-300 text-xs">No attachment</span>';
-          if (item.fileData) {
+          if (expenseHasReceipt(item)) {
             fileButtonHtml = `
                         <button onclick="viewAttachment(${item.id})" class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-medium rounded-lg border border-indigo-200 transition">
                             <i class="fa-solid fa-paperclip"></i> View File
@@ -579,23 +596,49 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
         if (record) {
           record.deletedAt = getMsTimestamp();
           stampAndSync("expenses", record);
-          // Full snapshot — see deleteLog()'s comment for why.
+          // Full snapshot — see deleteLog()'s comment for why. Minus the
+          // receipt: the deletion push never needs it (see migrateV7ToV8()).
+          const { fileData, ...snapshot } = record;
           pendingDeletions.push({
             table: "expenses",
             id,
             deletedAt: record.deletedAt,
             synced: false,
-            record: { ...record },
+            record: snapshot,
           });
+          discardReceipt(record.receiptId);
         }
         expenses = expenses.filter((e) => e.id !== id);
         saveExpenses();
         renderUI();
       }
 
-      function viewAttachment(id) {
+      // Object URL for the receipt currently open in the viewer; revoked on
+      // close so the Blob can be freed.
+      let fileViewerObjectUrl = null;
+
+      async function viewAttachment(id) {
         const item = expenses.find((e) => e.id === id);
-        if (!item || !item.fileData) return;
+        if (!expenseHasReceipt(item)) return;
+
+        let src = item.fileData || null;
+        let type = item.fileType;
+        if (!src) {
+          let entry = null;
+          try {
+            entry = await getReceipt(item.receiptId);
+          } catch (err) {
+            console.error("WorkLog Pro: couldn't open receipt:", err);
+          }
+          if (!entry || !entry.blob) {
+            alert("This receipt file couldn't be found on this device.");
+            return;
+          }
+          if (fileViewerObjectUrl) URL.revokeObjectURL(fileViewerObjectUrl);
+          fileViewerObjectUrl = URL.createObjectURL(entry.blob);
+          src = fileViewerObjectUrl;
+          type = type || entry.type || entry.blob.type;
+        }
 
         const modal = document.getElementById("fileViewerModal");
         const container = document.getElementById("fileViewerContent");
@@ -603,20 +646,20 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
         const downloadBtn = document.getElementById("fileDownloadBtn");
 
         title.textContent = `Receipt: ${item.title} (${item.fileName || "Attachment"})`;
-        downloadBtn.href = item.fileData;
+        downloadBtn.href = src;
         downloadBtn.download = item.fileName || "invoice_receipt";
 
         container.innerHTML = "";
 
-        if (item.fileType && item.fileType.startsWith("image/")) {
+        if (type && type.startsWith("image/")) {
           const img = document.createElement("img");
-          img.src = item.fileData;
+          img.src = src;
           img.className =
             "max-h-[60vh] max-w-full rounded-lg shadow-sm object-contain";
           container.appendChild(img);
-        } else if (item.fileType === "application/pdf") {
+        } else if (type === "application/pdf") {
           const embed = document.createElement("iframe");
-          embed.src = item.fileData;
+          embed.src = src;
           embed.className =
             "w-full h-[60vh] rounded-lg border border-slate-200";
           container.appendChild(embed);
@@ -638,6 +681,11 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
         const modal = document.getElementById("fileViewerModal");
         modal.classList.add("hidden");
         modal.classList.remove("flex");
+        document.getElementById("fileViewerContent").innerHTML = "";
+        if (fileViewerObjectUrl) {
+          URL.revokeObjectURL(fileViewerObjectUrl);
+          fileViewerObjectUrl = null;
+        }
       }
 
       // Day key for matching an invoice line's date to a log's date. Both
@@ -794,4 +842,4 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
           };
           return escapeMap[match];
         });
-      }
+      }

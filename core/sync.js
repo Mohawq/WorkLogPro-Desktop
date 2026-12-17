@@ -23,8 +23,8 @@
 //      no attachment columns. clientDetails/dateIssued/businessName-at-
 //      creation-time are folded into the existing line_items jsonb
 //      column's `meta` key (see invoiceToParams/applyInvoiceRow) so they
-//      still round-trip; a receipt attachment (fileData) has nowhere to
-//      go server-side at all and simply stays device-local — see
+//      still round-trip; a receipt attachment (core/receipt-store.js) has
+//      nowhere to go server-side at all and simply stays device-local — see
 //      applyExpenseRow's comment.
 
 // SUPABASE_URL/SUPABASE_ANON_KEY, isSupabaseConfigured() and
@@ -496,7 +496,12 @@ function applyExpenseRow(row) {
   const idx = expenses.findIndex((e) => e.syncId === row.id);
 
   if (row.deleted_at) {
-    if (idx !== -1) expenses.splice(idx, 1);
+    if (idx !== -1) {
+      // Receipts are local-only, so a remote delete also drops this
+      // device's file (core/receipt-store.js).
+      if (typeof discardReceipt === "function") discardReceipt(expenses[idx].receiptId);
+      expenses.splice(idx, 1);
+    }
     return idx !== -1;
   }
   if (idx !== -1 && rowUpdated <= (expenses[idx].updatedAt || 0)) return false;
@@ -514,9 +519,11 @@ function applyExpenseRow(row) {
     // already local (if any) instead of wiping it on every pull.
     fileName: idx !== -1 ? expenses[idx].fileName : null,
     fileType: idx !== -1 ? expenses[idx].fileType : null,
-    fileData: idx !== -1 ? expenses[idx].fileData : null,
+    receiptId: idx !== -1 ? expenses[idx].receiptId || null : null,
     updatedAt: rowUpdated,
   };
+  // Pre-v8 / fallback receipts still in localStorage — keep them too.
+  if (idx !== -1 && expenses[idx].fileData) merged.fileData = expenses[idx].fileData;
   if (idx !== -1) expenses[idx] = merged;
   else expenses.unshift(merged);
   return true;

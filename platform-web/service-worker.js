@@ -24,10 +24,13 @@
 // an offline launch couldn't load sync.js at all (ui.js then threw on
 // isSupabaseConfigured). Every core file now updates together, on bump.
 //
-// v10: adds core/backend-supabase.js (the backend adapter, which now owns
+// v10: receipts moved to IndexedDB — adds core/receipt-store.js and
+// changes storage.js, state.js, ui.js, projects.js, sync.js, index.html.
+//
+// v11: adds core/backend-supabase.js (the backend adapter, which now owns
 // the Supabase client) and removes those definitions from core/sync.js —
 // both must update together.
-const CACHE_NAME = "worklogpro-shell-v10";
+const CACHE_NAME = "worklogpro-shell-v11";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
@@ -38,6 +41,7 @@ const SHELL_ASSETS = [
   "mobile-nav.js",
   "./core/state.js",
   "./core/storage.js",
+  "./core/receipt-store.js",
   "./core/sync-queue.js",
   "./core/backend-supabase.js",
   "./core/sync.js",
