@@ -981,18 +981,12 @@
           >
             <div>
               <h2 class="text-base font-bold text-slate-800">
-                Reimbursable Expenses & Invoices
+                Reimbursable Expenses
               </h2>
               <p class="text-xs text-slate-400">
                 Out-of-pocket payments and attached receipts/bills
               </p>
             </div>
-            <button
-              onclick="openCreateInvoiceModal()"
-              class="px-3 py-1.5 bg-primary hover:bg-primary/90 text-white text-xs font-semibold rounded-xl transition flex items-center gap-2 shrink-0"
-            >
-              <i class="fa-solid fa-file-invoice"></i> Create Invoice
-            </button>
           </div>
 
           <div class="overflow-x-auto">
@@ -1026,6 +1020,16 @@
 
       <!-- Invoices Tab -->
       <div id="tab-invoices" class="space-y-5 hidden">
+        <!-- Create Invoice lives here on the phone (it used to sit in the
+             Expenses card header, carried over from the desktop layout where
+             expenses and invoices share one card). -->
+        <button
+          onclick="openCreateInvoiceModal()"
+          class="w-full min-h-[44px] py-3 px-3 bg-primary hover:bg-primary/90 text-white font-semibold rounded-xl transition text-base flex items-center justify-center gap-2 shadow-sm"
+        >
+          <i class="fa-solid fa-file-invoice"></i> Create Invoice
+        </button>
+
         <!-- Invoice History Table -->
         <div
           class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden"
