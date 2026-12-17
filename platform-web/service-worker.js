@@ -32,7 +32,11 @@
 // both must update together.
 // v12: backend adapter phase 2 — auth.js, invoicing.js and sync.js changed.
 // v13: backend adapter phase 3 — sync.js and backend-supabase.js changed.
-const CACHE_NAME = "worklogpro-shell-v13";
+// v14: supabase-js is now the vendored, pinned build (vendor/, added to
+// SHELL_ASSETS below) instead of the unpkg @2 CDN script; realtime channel
+// lifecycle rewrite (sync.js, backend-supabase.js), auth.js and
+// sync-queue.js changed.
+const CACHE_NAME = "worklogpro-shell-v14";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
@@ -41,6 +45,7 @@ const SHELL_ASSETS = [
   "manifest.json",
   "pdf-export.js",
   "mobile-nav.js",
+  "./vendor/supabase-js-2.120.0.min.js",
   "./core/state.js",
   "./core/storage.js",
   "./core/receipt-store.js",

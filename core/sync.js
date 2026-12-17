@@ -1077,7 +1077,7 @@ function getPendingOpCount() {
 
 async function refreshPendingOpCount() {
   try {
-    _pendingOpCount = (await getAllPendingOps()).length;
+    _pendingOpCount = await countPendingOps();
   } catch (err) {}
   if (typeof renderSyncStatus === "function") renderSyncStatus();
   return _pendingOpCount;
@@ -1659,14 +1659,28 @@ const REALTIME_TABLES = [
   "user_settings",
 ];
 const REALTIME_MAX_BACKOFF_MS = 30000;
-// The live subscription handle from window.backend.subscribe() — or a
-// pending token while the subscribe call is still in flight.
+// The live subscription handle from window.backend.subscribe().
 let _realtimeHandle = null;
+// Identifies the current feed. Cleared/replaced on teardown, so callbacks
+// from a feed we already replaced are ignored.
 let _realtimeToken = null;
 let _realtimeUserId = null;
 let _realtimeWanted = false;
 let _realtimeRetryTimer = null;
 let _realtimeBackoffMs = 0;
+// Serializes every (re)subscribe: startRealtime(), ensureRealtime(),
+// forceRealtimeResubscribe() and the retry timer all go through
+// requestRealtime(), so overlapping triggers (window focus + SIGNED_IN +
+// show-after-hidden all fire together) collapse into one pass. Each pass
+// awaits the old feed's close() before opening a new one, so two channels
+// never coexist (the suspected cause of the 2026-12 desktop renderer
+// crashes — see backend-supabase.js's subscribe()).
+let _realtimeOp = null;
+// Set by a caller that needs a fresh feed even if the current one looks
+// healthy. Read (and cleared) by the in-flight pass at its decision point,
+// so a force request that arrives while a pass is already running is
+// honored by that same pass instead of starting a second one.
+let _realtimeForce = false;
 
 // The backend only delivers inserted/updated rows: hard deletes (only ever
 // from the server's 7-day purge of rows already soft-deleted and synced)
@@ -1706,13 +1720,15 @@ function handleRealtimeChange(table, row) {
   }
 }
 
-function teardownRealtimeChannel() {
+// Closes the current feed and resolves once the backend has fully removed
+// it (bounded by the adapter's own timeout). Never rejects.
+async function teardownRealtimeChannel() {
   const handle = _realtimeHandle;
   _realtimeHandle = null;
   _realtimeToken = null; // set first, so the old feed's status callbacks are ignored as stale
   if (!handle) return;
   try {
-    handle.close();
+    await handle.close();
   } catch (err) {}
 }
 
@@ -1724,32 +1740,56 @@ function scheduleRealtimeResubscribe() {
   );
   _realtimeRetryTimer = setTimeout(() => {
     _realtimeRetryTimer = null;
-    teardownRealtimeChannel();
-    startRealtime();
+    requestRealtime(true);
   }, _realtimeBackoffMs);
 }
 
-async function startRealtime() {
-  if (!backendReady()) return;
+// The single entry point for opening a feed. Joins the in-flight pass if
+// there is one, otherwise starts one. Never rejects.
+function requestRealtime(force) {
+  if (force) _realtimeForce = true;
+  if (_realtimeOp) return _realtimeOp;
+  _realtimeOp = (async () => {
+    try {
+      await runRealtimePass();
+    } catch (err) {
+      console.error("WorkLog Pro: realtime subscribe failed:", err);
+    } finally {
+      _realtimeOp = null;
+    }
+  })();
+  return _realtimeOp;
+}
+
+async function runRealtimePass() {
+  if (!backendReady() || !_realtimeWanted) return;
   let session;
   try {
     session = await getSession();
   } catch (err) {
     return;
   }
-  if (!session || !session.userId) return;
-  _realtimeWanted = true;
+  if (!session || !session.userId || !_realtimeWanted) return;
 
+  // Decision point: a force request made any time before here (including
+  // while this pass was awaiting the session) is honored now.
+  const force = _realtimeForce;
+  _realtimeForce = false;
   if (
+    !force &&
+    _realtimeHandle &&
     _realtimeUserId === session.userId &&
-    (_realtimeToken ||
-      (_realtimeHandle &&
-        (_realtimeHandle.isLive() || _realtimeHandle.isJoining())))
+    (_realtimeHandle.isLive() || _realtimeHandle.isJoining())
   ) {
     return; // already live (or joining) for this user
   }
-  teardownRealtimeChannel();
-  _realtimeUserId = session.userId;
+
+  if (_realtimeRetryTimer) {
+    clearTimeout(_realtimeRetryTimer);
+    _realtimeRetryTimer = null;
+  }
+  await teardownRealtimeChannel();
+  if (!_realtimeWanted) return; // stopRealtime() ran during teardown
 
   const token = {};
   _realtimeToken = token;
@@ -1778,9 +1818,13 @@ async function startRealtime() {
   } catch (err) {
     handle = null;
   }
-  if (_realtimeToken !== token) {
-    // Torn down (sign-out, resubscribe) while subscribe() was in flight.
-    if (handle) handle.close();
+  if (_realtimeToken !== token || !_realtimeWanted) {
+    // Torn down (sign-out) while subscribe() was in flight.
+    if (handle) {
+      try {
+        await handle.close();
+      } catch (err) {}
+    }
     return;
   }
   if (!handle) {
@@ -1791,33 +1835,44 @@ async function startRealtime() {
     return;
   }
   _realtimeHandle = handle;
+  _realtimeUserId = session.userId;
+  // A force request that arrived during this pass is satisfied by this
+  // brand-new feed.
+  _realtimeForce = false;
+}
+
+// Public: "realtime should be on" (core/auth.js, after the first sync of a
+// sign-in). A no-op if the feed is already live for this user.
+function startRealtime() {
+  if (!backendReady()) return Promise.resolve();
+  _realtimeWanted = true;
+  return requestRealtime(false);
 }
 
 function stopRealtime() {
   _realtimeWanted = false;
+  _realtimeForce = false;
   if (_realtimeRetryTimer) {
     clearTimeout(_realtimeRetryTimer);
     _realtimeRetryTimer = null;
   }
   _realtimeBackoffMs = 0;
-  teardownRealtimeChannel();
   _realtimeUserId = null;
+  teardownRealtimeChannel(); // fire-and-forget; bounded by the adapter's own timeout
 }
 
 // iOS suspends a backgrounded home-screen PWA and kills its websocket;
 // the channel object can still claim "joined" until a heartbeat fails.
-// On resume, resubscribe unless the socket is verifiably connected and
-// the channel joined. (The resume handler's catch-up cycle covers any
-// events missed in between either way.)
+// On resume, resubscribe unless the feed is verifiably healthy (joined or
+// joining, on a connected or connecting socket, so a subscribe already in
+// progress isn't torn down). The resume handler's catch-up cycle covers
+// any events missed in between either way.
 function ensureRealtime() {
   if (!_realtimeWanted) return;
-  if (_realtimeHandle && _realtimeHandle.isLive()) return;
-  if (_realtimeRetryTimer) {
-    clearTimeout(_realtimeRetryTimer);
-    _realtimeRetryTimer = null;
-  }
-  teardownRealtimeChannel();
-  startRealtime();
+  if (_realtimeHandle && _realtimeHandle.isHealthy()) return;
+  // Joins an in-flight pass if there is one; the force flag makes sure
+  // that pass doesn't keep the unhealthy feed.
+  requestRealtime(true);
 }
 
 // ---------------------------------------------------------------------
@@ -1929,12 +1984,7 @@ let _hiddenAt = null;
 
 function forceRealtimeResubscribe() {
   if (!_realtimeWanted) return;
-  if (_realtimeRetryTimer) {
-    clearTimeout(_realtimeRetryTimer);
-    _realtimeRetryTimer = null;
-  }
-  teardownRealtimeChannel();
-  startRealtime();
+  requestRealtime(true);
 }
 
 // fromHidden: the page was actually hidden/backgrounded (visibilitychange

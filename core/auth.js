@@ -53,7 +53,16 @@ function onAuthStateChange(callback) {
 async function signOut() {
   if (!window.backend) return;
   if (typeof stopRealtime === "function") stopRealtime();
-  await window.backend.auth.signOut();
+  try {
+    await window.backend.auth.signOut();
+  } catch (error) {
+    // supabase-js 2.120.0 keeps the session when the server sign-out call
+    // fails (e.g. offline), so no SIGNED_OUT event follows and the user is
+    // still signed in. Turn realtime back on: the auth listener ignores
+    // repeat events for the same user, so nothing else would restart it.
+    if (typeof startRealtime === "function") startRealtime();
+    throw error;
+  }
   // Ops queued under this account must not silently push under whatever
   // account signs in next on this device (the owner is stamped
   // server-side at push time, not by the client) — see core/sync.js's
@@ -101,22 +110,31 @@ async function initAuthUI() {
   }
 
   onAuthStateChange(async (session, event) => {
+    // Sessions are window.backend's normalized { userId, email }.
+    const prevUserId = _lastKnownSession ? _lastKnownSession.userId : null;
+    const nextUserId = session ? session.userId : null;
     _lastKnownSession = session;
     _authStateResolved = true;
-    renderAuthSettings();
     if (!session) {
+      renderAuthSettings();
       stopRealtime();
       return;
     }
 
-    if (event === "signed-in") {
-      // Reconciliation is a one-time pass per sign-in, not something to
-      // repeat on every auth event (e.g. TOKEN_REFRESHED fires on an
-      // already-active session and shouldn't re-run this).
-      await reconcileLocalWithServer();
-    }
-    // startRealtime() is a no-op if the channel is already live for this
-    // user; on TOKEN_REFRESHED supabase-js re-auths the socket itself.
+    // Same user as before: just keep the fresh session. supabase-js
+    // 2.120.0 emits SIGNED_IN every time the page becomes visible again
+    // (its _recoverAndRefresh() on visibilitychange), as well as
+    // INITIAL_SESSION on subscribe and TOKEN_REFRESHED hourly. None of
+    // those is a new sign-in. The resume listeners in core/sync.js already
+    // run a catch-up cycle and check realtime on visibility, and
+    // supabase-js re-auths the realtime socket itself on a token refresh.
+    if (nextUserId === prevUserId) return;
+
+    // A genuinely new sign-in (signed out before, or a different account).
+    // Reconciliation is a one-time pass per sign-in.
+    renderAuthSettings();
+    await reconcileLocalWithServer();
+    // startRealtime() replaces a channel that belongs to a different user.
     runSyncCycle().then(() => startRealtime());
   });
 }
@@ -626,7 +644,17 @@ async function handleSyncNowClick() {
 }
 
 async function handleSignOutClick() {
-  await signOut();
+  try {
+    await signOut();
+  } catch (err) {
+    // Still signed in (see signOut()) — say so instead of failing silently.
+    alert(
+      "Couldn't sign out: " +
+        ((err && err.message) || err) +
+        "\nYou're still signed in. Check your connection and try again.",
+    );
+    return;
+  }
   _lastKnownSession = null;
   renderAuthSettings();
   // Don't leave a typed plaintext password sitting in the DOM after

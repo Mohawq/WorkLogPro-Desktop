@@ -369,8 +369,96 @@ class BackendError extends Error {
   //   onStatus(status, err)  — "live" once subscribed, "down" on
   //                            error/timeout/close (caller decides whether
   //                            and when to resubscribe)
-  // -> handle { close(), isLive(), isJoining() } or null if there's no
-  // session or no realtime support.
+  // -> handle { userId, close(), isLive(), isJoining(), isHealthy() } or
+  // null if there's no session or no realtime support. close() returns a
+  // promise that resolves once the channel is fully removed; callers await
+  // it before opening the next feed.
+  //
+  // supabase-js 2.120.0 specifics this depends on (checked against the
+  // vendored build, vendor/supabase-js-2.120.0.min.js — re-check before
+  // upgrading):
+  // - client.channel(topic) returns the EXISTING channel object if one with
+  //   that topic is still registered. A fixed topic could therefore hand
+  //   back a channel that's still leaving: new bindings pile onto it and
+  //   subscribe() silently does nothing. Hence a unique topic per feed.
+  // - removeChannel() waits for the server to acknowledge the unsubscribe
+  //   and only tears down on "ok". The channel leaves client.getChannels()
+  //   only when its close event fires. After a timeout or error it stays
+  //   registered for good, so close() force-removes it.
+  // Fixed 2026-12-09: the old fixed topic + un-awaited removal was the
+  // suspected cause of the desktop renderer crashes.
+  const REALTIME_TEARDOWN_TIMEOUT_MS = 5000;
+  let _feedGen = 0;
+
+  // Resolves with the promise's value, or undefined after timeoutMs.
+  function settleWithin(promiseFactory, timeoutMs) {
+    let timer;
+    return Promise.race([
+      Promise.resolve().then(promiseFactory),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  function countBindings(channel) {
+    if (!channel || !channel.bindings) return 0;
+    return Object.values(channel.bindings).reduce(
+      (n, list) => n + (Array.isArray(list) ? list.length : 0),
+      0,
+    );
+  }
+
+  function channelCount(c) {
+    try {
+      return typeof c.getChannels === "function" ? c.getChannels().length : -1;
+    } catch (err) {
+      return -1;
+    }
+  }
+
+  function forceRemoveChannel(c, channel) {
+    // teardown() destroys the channel's pending pushes and bindings (its
+    // close handler included), but doesn't take it out of the client's
+    // list, so remove it explicitly too.
+    try {
+      if (typeof channel.teardown === "function") channel.teardown();
+    } catch (err) {}
+    try {
+      const rt = c.realtime;
+      if (!rt) return;
+      if (typeof rt._remove === "function") {
+        rt._remove(channel); // filters by topic, which is unique per feed
+      } else if (Array.isArray(rt.channels)) {
+        rt.channels = rt.channels.filter((ch) => ch !== channel);
+      }
+    } catch (err) {}
+  }
+
+  async function removeChannelFully(c, channel) {
+    let status;
+    try {
+      status = await settleWithin(
+        () => c.removeChannel(channel),
+        REALTIME_TEARDOWN_TIMEOUT_MS,
+      );
+    } catch (err) {
+      status = "error";
+    }
+    let stillRegistered = true;
+    try {
+      stillRegistered = c.getChannels().includes(channel);
+    } catch (err) {}
+    if (status !== "ok" || stillRegistered) {
+      if (status !== "ok") {
+        console.warn(
+          `WorkLog Pro: realtime unsubscribe ${status === undefined ? "timed out" : status} — force-removing the channel.`,
+        );
+      }
+      forceRemoveChannel(c, channel);
+    }
+  }
+
   async function subscribe(tables, onRow, onStatus) {
     const c = client();
     if (!c || typeof c.channel !== "function") return null;
@@ -381,16 +469,23 @@ class BackendError extends Error {
 
     // postgres_changes are RLS-checked against the socket's JWT — make
     // sure it's this session's token, not the anon key, before joining.
+    // (async in 2.120.0; the join payload is built from the token at
+    // subscribe time)
     try {
       if (c.realtime && typeof c.realtime.setAuth === "function") {
-        c.realtime.setAuth(session.access_token);
+        await settleWithin(
+          () => c.realtime.setAuth(session.access_token),
+          REALTIME_TEARDOWN_TIMEOUT_MS,
+        );
       }
     } catch (err) {}
 
+    const gen = ++_feedGen;
     const userId = session.user.id;
     const filter = `user_id=eq.${userId}`;
-    const channel = c.channel(`worklogpro-sync-${userId}`);
+    const channel = c.channel(`worklogpro-sync-${userId}-${gen}`);
     let closed = false;
+    let closing = null;
     tables.forEach((table) => {
       channel.on(
         "postgres_changes",
@@ -414,25 +509,50 @@ class BackendError extends Error {
       }
     });
 
+    const count = channelCount(c);
+    const line = `[realtime] subscribed gen=${gen} channels=${count} bindings=${countBindings(channel)}`;
+    if (count === 1) console.info(line);
+    else console.warn(`${line} — expected exactly 1 channel`);
+
+    function socketState() {
+      const rt = c.realtime;
+      try {
+        if (rt && typeof rt.isConnected === "function") {
+          return {
+            connected: rt.isConnected(),
+            connecting:
+              typeof rt.isConnecting === "function" && rt.isConnecting(),
+          };
+        }
+      } catch (err) {}
+      return { connected: true, connecting: false };
+    }
+
     return {
       userId,
+      // Idempotent; resolves once the channel is out of the client's list.
       close() {
-        closed = true;
-        try {
-          c.removeChannel(channel);
-        } catch (err) {}
+        closed = true; // set first, so this channel's own CLOSED callback is ignored
+        if (!closing) closing = removeChannelFully(c, channel);
+        return closing;
       },
       // iOS can leave a channel claiming "joined" on a dead socket, so
       // the socket's own state is checked too.
       isLive() {
-        const socketConnected =
-          c.realtime && typeof c.realtime.isConnected === "function"
-            ? c.realtime.isConnected()
-            : true;
-        return channel.state === "joined" && socketConnected;
+        return channel.state === "joined" && socketState().connected;
       },
       isJoining() {
         return channel.state === "joining";
+      },
+      // Joined or joining, on a connected or still-connecting socket (a
+      // channel that was just created sits in "joining" while the socket
+      // opens) — i.e. not worth tearing down on resume.
+      isHealthy() {
+        const s = socketState();
+        return (
+          (channel.state === "joined" || channel.state === "joining") &&
+          (s.connected || s.connecting)
+        );
       },
     };
   }
