@@ -21,7 +21,7 @@ if (!sqliteAvailable) {
 describe("two-device sync on the Cloudflare Worker", () => {
   defineSyncScenarios({
     createServer: (opts) => createCloudflareServer(opts),
-    realtime: false, // phase 2 (Durable Object)
+    realtime: true, // UserHub Durable Object (phase 2)
     supabaseStates: false,
   });
 });
@@ -453,6 +453,7 @@ describe("Client adapter (core/backend-cloudflare.js)", () => {
       globals: { WORKLOGPRO_API_URL: API, Request, AbortController },
     });
     h.ctx.fetch = s.fetchFor(() => online);
+    h.ctx.WebSocket = s.webSocketFor(() => online);
     const events = [];
     h.ctx.backend.auth.onChange((session, event) => events.push({ session, event }));
     return { s, h, backend: h.ctx.backend, events, setOnline: (v) => (online = v) };
@@ -518,8 +519,178 @@ describe("Client adapter (core/backend-cloudflare.js)", () => {
     assert.equal(events.at(-1).event, "signed-out");
   });
 
-  test("subscribe() returns null until realtime exists, which sync.js treats as 'poll instead'", async () => {
+  test("subscribe() without a session returns null (sync.js then polls instead)", async () => {
     const { backend } = await client();
     assert.equal(await backend.subscribe(["projects"], () => {}, () => {}), null);
+  });
+});
+
+// ------------------------------------------------------------------
+// Realtime: the UserHub Durable Object and the client's WebSocket feed
+// ------------------------------------------------------------------
+
+describe("Realtime (UserHub Durable Object)", () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  // A device's core loaded against the Worker, signed in as `email`.
+  async function device(s, email, password = "correct horse") {
+    let online = true;
+    const h = loadCore({
+      backendFile: "backend-cloudflare.js",
+      globals: { WORKLOGPRO_API_URL: API, Request, AbortController },
+    });
+    h.ctx.fetch = s.fetchFor(() => online);
+    h.ctx.WebSocket = s.webSocketFor(() => online);
+    await h.ctx.backend.auth.signIn(email, password);
+    const rows = [];
+    const statuses = [];
+    const subscribe = (tables = ["projects", "shifts", "expenses", "invoices", "user_settings"]) =>
+      h.ctx.backend.subscribe(
+        tables,
+        (table, row) => rows.push({ table, row }),
+        (status) => statuses.push(status),
+      );
+    return { h, backend: h.ctx.backend, rows, statuses, subscribe, setOnline: (v) => (online = v) };
+  }
+
+  async function twoUsers() {
+    const s = await server();
+    s.env.SIGNUP_ALLOWLIST = "owner@example.com,other@example.com";
+    await s.signUp("owner@example.com");
+    await s.signUp("other@example.com");
+    return s;
+  }
+
+  function upgrade(s, protocols, { upgradeHeader = "websocket" } = {}) {
+    const headers = {};
+    if (upgradeHeader) headers.Upgrade = upgradeHeader;
+    if (protocols) headers["Sec-WebSocket-Protocol"] = protocols;
+    return s.worker.handleFetch(new Request(API + "/v1/realtime", { headers }), s.env);
+  }
+
+  test("the upgrade needs a valid session token as a subprotocol, never in the URL", async () => {
+    const s = await server();
+    const { session } = await s.signUp();
+    assert.equal((await upgrade(s, null)).status, 401);
+    assert.equal((await upgrade(s, "worklogpro.v1")).status, 401);
+    assert.equal((await upgrade(s, "worklogpro.v1, " + "x".repeat(43))).status, 401);
+    assert.equal((await upgrade(s, session.token)).status, 401, "the protocol name is required too");
+    assert.equal((await upgrade(s, "worklogpro.v1, " + session.token, { upgradeHeader: null })).status, 426);
+    const ok = await upgrade(s, "worklogpro.v1, " + session.token);
+    assert.equal(ok.status, 101);
+    assert.equal(ok.protocol, "worklogpro.v1", "only the protocol name is echoed back, not the token");
+  });
+
+  test("a write reaches every open device of that user, and no one else's", async () => {
+    const s = await twoUsers();
+    const laptop = await device(s, "owner@example.com");
+    const phone = await device(s, "owner@example.com");
+    const stranger = await device(s, "other@example.com");
+    for (const d of [laptop, phone, stranger]) {
+      assert.ok(await d.subscribe());
+      assert.deepEqual(d.statuses, ["live"]);
+    }
+
+    const p = project();
+    const res = await laptop.backend.upsert("projects", p);
+    assert.equal(res.applied, true);
+    assert.equal(s.deliverRealtime(), 2, "the owner's two sockets");
+    assert.equal(phone.rows.length, 1);
+    assert.equal(phone.rows[0].table, "projects");
+    assert.equal(phone.rows[0].row.id, p.id);
+    assert.equal(phone.rows[0].row.server_updated_at, res.row.server_updated_at);
+    assert.equal(laptop.rows.length, 1, "the writer gets its own echo (a no-op in sync.js)");
+    assert.equal(stranger.rows.length, 0);
+
+    // A stale write isn't applied, so nothing is sent.
+    await laptop.backend.upsert("projects", { ...p, updated_at: "2026-01-01T00:00:00.000Z" });
+    assert.equal(s.deliverRealtime(), 0);
+  });
+
+  test("a feed only passes on the tables it asked for", async () => {
+    const s = await server();
+    await s.signUp();
+    const a = await device(s, "owner@example.com");
+    const b = await device(s, "owner@example.com");
+    await b.subscribe(["expenses"]);
+    await a.backend.upsert("projects", project());
+    s.deliverRealtime();
+    assert.equal(b.rows.length, 0);
+  });
+
+  test("a row too big for one message arrives as a hint, and the client fetches it", async () => {
+    const s = await server();
+    await s.signUp();
+    const a = await device(s, "owner@example.com");
+    const b = await device(s, "owner@example.com");
+    await b.subscribe();
+    const big = "data:image/png;base64," + "A".repeat(1000 * 1024);
+    await a.backend.upsertUserSettings({
+      business_name: "Mohammad",
+      signature_image: big,
+      updated_at: "2026-12-17T10:00:00.000Z",
+    });
+    const queued = [...s.feeds].flatMap((f) => f.pending);
+    assert.ok(queued.length >= 1);
+    assert.ok(queued.every((m) => m.raw.length < 1024 * 1024), "every message fits the 1 MiB cap");
+    s.deliverRealtime();
+    for (let i = 0; i < 10 && !b.rows.length; i++) await tick();
+    assert.equal(b.rows.length, 1);
+    assert.equal(b.rows[0].table, "user_settings");
+    assert.equal(b.rows[0].row.signature_image, big);
+  });
+
+  test("signing out closes that session's socket only", async () => {
+    const s = await server();
+    await s.signUp();
+    const laptop = await device(s, "owner@example.com");
+    const phone = await device(s, "owner@example.com");
+    const laptopFeed = await laptop.subscribe();
+    const phoneFeed = await phone.subscribe();
+    assert.ok(laptopFeed.isLive() && phoneFeed.isLive());
+
+    await phone.backend.auth.signOut();
+    await tick();
+    assert.equal(phoneFeed.isLive(), false);
+    assert.deepEqual(phone.statuses, ["live", "down"]);
+    assert.ok(laptopFeed.isLive(), "the other device keeps its feed");
+    assert.deepEqual(laptop.statuses, ["live"]);
+  });
+
+  test("offline: subscribe() settles with a handle that isn't live, and reports down once", async () => {
+    const s = await server();
+    await s.signUp();
+    const d = await device(s, "owner@example.com");
+    d.setOnline(false);
+    const feed = await d.subscribe();
+    assert.ok(feed);
+    assert.equal(feed.isLive(), false);
+    assert.equal(feed.isHealthy(), false);
+    assert.deepEqual(d.statuses, ["down"]);
+  });
+
+  test("close() stops callbacks and leaves the hub; nothing is reported as down", async () => {
+    const s = await server();
+    await s.signUp();
+    const a = await device(s, "owner@example.com");
+    const b = await device(s, "owner@example.com");
+    const feed = await b.subscribe();
+    await feed.close();
+    assert.equal(feed.isLive(), false);
+    assert.deepEqual(b.statuses, ["live"]);
+    await a.backend.upsert("projects", project());
+    assert.equal(s.deliverRealtime(), 0);
+    const hubs = [...s.env.HUB.hubs.values()];
+    assert.equal(hubs.reduce((n, ctx) => n + ctx.getWebSockets().length, 0), 0);
+  });
+
+  test("ping is answered by the hub's auto-response", async () => {
+    const s = await server();
+    const { session } = await s.signUp();
+    const res = await upgrade(s, "worklogpro.v1, " + session.token);
+    const got = [];
+    res.webSocket.device = { _fromServer: (m) => got.push(m), _closedByServer() {} };
+    res.webSocket.toServer("ping");
+    assert.deepEqual(got, ["pong"]);
   });
 });
