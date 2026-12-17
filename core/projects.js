@@ -72,6 +72,20 @@
           const hasExistingHistory =
             logs.length > 0 || expenses.length > 0 || invoices.length > 0;
 
+          // The stored data exists but couldn't be read (see loadFailure in
+          // core/storage.js). Empty arrays here say nothing about whether
+          // this is a fresh install, so never force project creation.
+          const failure = getLoadFailure();
+          if (failure) {
+            openProjectPicker(
+              true,
+              failure.backupKey
+                ? `Your saved data could not be read, so your projects may be missing. A copy of the original was kept on this device (storage key "${failure.backupKey}"). Close this instead of adding a project, and get the data recovered first.`
+                : "Your saved data could not be read, and saving is turned off so it isn't overwritten. Close this instead of adding a project, and get the data recovered first.",
+            );
+            return;
+          }
+
           if (hasExistingHistory) {
             console.error(
               `WorkLog Pro: projects[] is empty but logs (${logs.length})/expenses (${expenses.length})/invoices (${invoices.length}) are not — this indicates a load problem, not a fresh install. See CLAUDE.md section 4H.`,
