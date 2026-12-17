@@ -1,0 +1,106 @@
+# Deploys the WorkLog Pro API (cloudflare/) to the owner's Cloudflare
+# account. Manual only: GitHub > Actions > "Deploy Cloudflare API" > Run
+# workflow (works from the GitHub mobile app too). Nothing deploys on push.
+#
+# Repository secrets it needs (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN   an account API token with Workers Scripts: Edit
+#                          and D1: Edit on this one account
+#   CLOUDFLARE_ACCOUNT_ID  the account's id (dashboard sidebar)
+#   SIGNUP_ALLOWLIST       email(s) allowed to create an account, comma-
+#                          separated. A secret because this repo is public.
+#
+# Safe to re-run: it creates the D1 database only if missing, the schema
+# is all CREATE ... IF NOT EXISTS, and the Durable Object migration in
+# wrangler.toml is applied once by Cloudflare.
+name: Deploy Cloudflare API
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-cloudflare
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SIGNUP_ALLOWLIST: ${{ secrets.SIGNUP_ALLOWLIST }}
+      WRANGLER: npx --yes wrangler@4.175.0
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the secrets are set
+        run: |
+          missing=""
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          [ -n "$SIGNUP_ALLOWLIST" ] || missing="$missing SIGNUP_ALLOWLIST"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            exit 1
+          fi
+
+      - name: Run the tests first
+        run: npm test
+
+      - name: Create the D1 database if it doesn't exist
+        working-directory: cloudflare
+        run: |
+          id=$($WRANGLER d1 list --json | node -e '
+            const list = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const db = list.find((d) => d.name === "worklogpro");
+            process.stdout.write(db ? db.uuid || db.id || "" : "");')
+          if [ -z "$id" ]; then
+            $WRANGLER d1 create worklogpro
+            id=$($WRANGLER d1 list --json | node -e '
+              const list = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              const db = list.find((d) => d.name === "worklogpro");
+              process.stdout.write(db ? db.uuid || db.id || "" : "");')
+          fi
+          if [ -z "$id" ]; then
+            echo "::error::Couldn't find or create the D1 database 'worklogpro'"
+            exit 1
+          fi
+          # Only in this run's checkout; the repo keeps the placeholder.
+          sed -i "s/REPLACE-AFTER-wrangler-d1-create/$id/" wrangler.toml
+          echo "D1 database: $id"
+
+      - name: Apply the schema
+        working-directory: cloudflare
+        run: $WRANGLER d1 execute worklogpro --remote --yes --file schema.sql
+
+      - name: Deploy the Worker
+        working-directory: cloudflare
+        run: |
+          $WRANGLER deploy --var "SIGNUP_ALLOWLIST:$SIGNUP_ALLOWLIST" | tee deploy.log
+          url=$(grep -Eo 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -n 1)
+          echo "WORKER_URL=$url" >> "$GITHUB_ENV"
+
+      - name: Health check
+        run: |
+          if [ -z "$WORKER_URL" ]; then
+            echo "::warning::No workers.dev URL in the deploy output (is a workers.dev subdomain set up on the account?)"
+            exit 0
+          fi
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS "$WORKER_URL/v1/health"; then
+              echo
+              echo "### API is live: $WORKER_URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$WORKER_URL/v1/health did not answer"
+          exit 1
