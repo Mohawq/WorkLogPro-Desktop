@@ -1841,8 +1841,8 @@
         </div>
       </div>
     </div>
-    <!-- Supabase JS (CDN UMD build) — must load before core/sync.js and
-         core/auth.js, the only two core/*.js files allowed to reference
+    <!-- Supabase JS (CDN UMD build) — must load before core/backend-supabase.js,
+         core/sync.js and core/auth.js, the only core/*.js files allowed to use
          the `supabase` global it defines. Same CDN-script pattern already
          used for Tailwind/FontAwesome above; no bundler in this repo. -->
     <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
@@ -1853,6 +1853,7 @@
     <script src="./core/state.js"></script>
     <script src="./core/storage.js"></script>
     <script src="./core/sync-queue.js"></script>
+    <script src="./core/backend-supabase.js"></script>
     <script src="./core/sync.js"></script>
     <script src="./core/auth.js"></script>
     <script src="./core/i18n.js"></script>
