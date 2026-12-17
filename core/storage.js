@@ -1,8 +1,9 @@
 // core/storage.js — read/write wt_state.
-// Still backed by localStorage for this pass (do NOT switch to IndexedDB
-// here — that's an explicitly later step). persistState()/loadStoredData()
-// are the only functions that touch localStorage directly; everything else
-// in core/ goes through them.
+// wt_state is still backed by localStorage. Receipt files are the one
+// exception: since schema v8 they live in IndexedDB (core/receipt-store.js).
+// persistState()/loadStoredData() are the only functions that touch
+// wt_state in localStorage directly; everything else in core/ goes
+// through them.
 
       // Export & Import Data Features
       //
@@ -15,7 +16,35 @@
       // invoice counter.
       const BACKUP_FORMAT_VERSION = "2.0";
 
-      function buildBackupPayload() {
+      // Receipts live in IndexedDB since schema v8 (core/receipt-store.js).
+      // A backup file must stand on its own, so each expense's receipt is
+      // read back out and embedded as fileData (a data URL) — the same
+      // shape every older backup already used — and the device-local
+      // receiptId is left out. If a file can't be read, the expense is
+      // still exported, just without its attachment, and the count is
+      // returned so the user can be told.
+      async function buildBackupExpenses() {
+        let missing = 0;
+        const out = [];
+        for (const exp of expenses) {
+          if (!exp || typeof exp !== "object") continue;
+          const { receiptId, ...rest } = exp;
+          if (receiptId && !rest.fileData) {
+            try {
+              const dataUrl = await getReceiptDataUrl(exp);
+              if (dataUrl) rest.fileData = dataUrl;
+              else missing++;
+            } catch (err) {
+              console.error("WorkLog Pro: couldn't read a receipt for backup:", err);
+              missing++;
+            }
+          }
+          out.push(rest);
+        }
+        return { list: out, missing };
+      }
+
+      function buildBackupPayload(expenseList) {
         return {
           app: "WorkLogPro",
           version: BACKUP_FORMAT_VERSION,
@@ -25,7 +54,7 @@
           activeProjectId,
           currentShift,
           logs,
-          expenses,
+          expenses: expenseList || expenses,
           invoices,
           nextInvoiceNumber,
           businessName,
@@ -35,8 +64,9 @@
         };
       }
 
-      function exportData() {
-        const jsonStr = JSON.stringify(buildBackupPayload(), null, 2);
+      async function exportData() {
+        const { list, missing } = await buildBackupExpenses();
+        const jsonStr = JSON.stringify(buildBackupPayload(list), null, 2);
         const blob = new Blob([jsonStr], { type: "application/json" });
         const url = URL.createObjectURL(blob);
 
@@ -47,6 +77,11 @@
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
+        if (missing) {
+          alert(
+            `Backup saved, but ${missing} receipt file${missing === 1 ? " couldn't" : "s couldn't"} be read from this device and ${missing === 1 ? "isn't" : "aren't"} in it. The expenses themselves are included.`,
+          );
+        }
       }
 
       // Merges a backup into the current data. It never removes or blanks
@@ -163,7 +198,25 @@
               : r,
           );
         if (safeLogs) mergeArray("logs", logs, tagProject(safeLogs));
-        if (Array.isArray(data.expenses)) mergeArray("expenses", expenses, tagProject(data.expenses));
+        if (Array.isArray(data.expenses)) {
+          // A backup's receiptId (only possible in a hand-edited or very
+          // unusual file — exports never write one) points at another
+          // device's IndexedDB. The data URL in fileData is the portable
+          // copy; migrateReceiptsToIndexedDB() moves it after the restore.
+          const cleaned = tagProject(data.expenses).map((r) => {
+            if (!r || typeof r !== "object") return r;
+            const { receiptId, ...rest } = r;
+            return rest;
+          });
+          const receiptsBefore = new Set(expenses.map((e) => e && e.receiptId).filter(Boolean));
+          mergeArray("expenses", expenses, cleaned);
+          // A newer copy from the file replaces the local record wholesale,
+          // taking its receiptId with it: drop the now-unreferenced file.
+          const receiptsAfter = new Set(expenses.map((e) => e && e.receiptId).filter(Boolean));
+          receiptsBefore.forEach((id) => {
+            if (!receiptsAfter.has(id)) summary.replacedReceipts = (summary.replacedReceipts || []).concat(id);
+          });
+        }
         if (Array.isArray(data.invoices)) mergeArray("invoices", invoices, tagProject(data.invoices));
         // Newest first, the order the tables expect.
         const startMs = (l) => new Date(l.startTimeISO || l.date || 0).getTime() || 0;
@@ -231,6 +284,20 @@
           }
           if (typeof initProjectFlow === "function" && !activeProjectId) initProjectFlow();
           renderUI();
+          // Restored receipts arrive as fileData; move them into IndexedDB,
+          // then delete files only after that (so a failed move can't
+          // leave an expense with neither copy).
+          if (typeof migrateReceiptsToIndexedDB === "function") {
+            migrateReceiptsToIndexedDB()
+              .then(() => {
+                // Only once every restored receipt is safely stored (no
+                // fileData left), i.e. the new state has been persisted.
+                if (!expenses.some((e) => e && e.fileData)) {
+                  (summary.replacedReceipts || []).forEach(discardReceipt);
+                }
+              })
+              .then(() => renderUI());
+          }
           const t = summary.perTable;
           const line = (name, k) =>
             t[k] ? `${name}: ${t[k].added} added, ${t[k].updated} updated\n` : "";
@@ -504,6 +571,13 @@
               migrateV6ToV7();
             }
 
+            // v7 -> v8: receipts to IndexedDB (see migrateV7ToV8()). The
+            // actual byte move is async and runs after load — see
+            // migrateReceiptsToIndexedDB() in core/receipt-store.js.
+            if (storedVersion < 8) {
+              migrateV7ToV8();
+            }
+
             if (storedVersion < SCHEMA_VERSION) {
               persistState();
             }
@@ -512,4 +586,4 @@
           console.error("Error loading stored data:", e);
         }
       }
-
+
