@@ -351,7 +351,7 @@
       // the RPC call below is itself wrapped in try/catch and falls back
       // to local numbering on any failure, network-related or not.
       async function canUseServerInvoiceNumbering() {
-        if (!isSupabaseConfigured() || !navigator.onLine) return false;
+        if (!window.backend || !window.backend.isConfigured() || !navigator.onLine) return false;
         if (typeof getSession !== "function") return false;
         const session = await getSession();
         return !!session;
@@ -425,12 +425,8 @@
         let numberSource;
         if (await canUseServerInvoiceNumbering()) {
           try {
-            const client = initSupabaseClient();
-            const { data, error } = await client.rpc("get_next_invoice_number");
-            if (!error && data !== null && data !== undefined) {
-              invNumber = String(data);
-              numberSource = "server";
-            }
+            invNumber = String(await window.backend.nextInvoiceNumber());
+            numberSource = "server";
           } catch (e) {
             // Network hiccup mid-call — fall through to the local fallback.
           }
@@ -1488,4 +1484,4 @@
         // that figure needs to be refreshed too, not just the history list.
         renderStats();
       }
-
+

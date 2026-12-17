@@ -1789,9 +1789,14 @@ async function startRealtime() {
   if (!isSupabaseConfigured()) return;
   const client = initSupabaseClient();
   if (!client || typeof client.channel !== "function") return;
+  // Needs the raw Supabase session (user id + access token for the
+  // socket), not getSession()'s normalized { userId, email }. Temporary:
+  // phase 3 moves all of this into window.backend.subscribe().
   let session;
   try {
-    session = await getSession();
+    ({
+      data: { session },
+    } = await client.auth.getSession());
   } catch (err) {
     return;
   }
