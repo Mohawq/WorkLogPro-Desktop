@@ -13,6 +13,14 @@ WorkLog Pro Desktop is an Electron-based desktop application for tracking employ
 
 - `npm start` — Launches the application in Electron development mode.
 - `npm run build` — Compiles and packages the standalone Windows installer (.exe) into `dist/`.
+- `npm test` — Runs the plain-Node test suite in `tests/` (no dependencies, Node 18+). See "Tests" below.
+
+### Tests
+
+- `npm test` runs `tests/run.js`, which loads every `tests/*.test.js` with Node's built-in `node:test` + `node:assert`. No framework, nothing to install.
+- `tests/helpers/load-core.js` loads the **real** `core/*.js` files into a Node `vm` context, in the shells' script order, with stubs for the browser: in-memory `localStorage`, a do-nothing DOM, no network, and an `enqueueSyncOp()` that records queued ops instead of using IndexedDB. `core/` is never copied or changed for tests. `sync-queue.js` and `auth.js` aren't loaded. TZ is pinned to UTC.
+- Covered: same-day merging (`consolidateDailyLogs()`), invoice totals and Total Payout Due (`computeInvoiceTotals()`, `computeUnbilledPayout()`), last-write-wins on pulled rows (`applyRemoteRow()` and the per-table appliers), and `loadStoredData()` + every schema migration, including the section 4H load-order incident. Several tests are named after the incident they guard.
+- When you fix a bug in one of these areas, add a test that fails without the fix. When you add a schema version, add a test for its migration.
 
 ### platform-web/ (PWA) Build & Deploy
 
@@ -70,6 +78,7 @@ WorkLogPro-Desktop/
 │   ├── .gitignore                      # Excludes the build-time copies (core/, icon.png) below — root core/ is always the source of truth
 │   ├── core/                            # GITIGNORED — build.js's copy of ../core/*.js, regenerated every build, never hand-edited
 │   └── icon.png                          # GITIGNORED — build.js's copy of ../icon.png
+├── tests/                   # Plain-Node tests (npm test) — run.js, helpers/load-core.js, *.test.js; see "Tests" in section 2
 ├── migrations/              # Hand-applied Supabase SQL, audit record only (001–004 predate this folder and aren't in the repo)
 │   ├── 005_realtime_sync.sql   # Realtime publication + server_updated_at pull cursor — section 4K
 │   ├── 006_null_safety.sql      # project_id never nulled by a push; upsert_user_settings ownership check — section 4K

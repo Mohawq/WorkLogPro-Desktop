@@ -6,7 +6,8 @@
   "main": "platform-electron/main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win"
+    "build": "electron-builder --win",
+    "test": "node tests/run.js"
   },
   "build": {
     "appId": "com.worklogpro.app",
