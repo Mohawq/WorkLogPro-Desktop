@@ -45,7 +45,7 @@
 // v18: invoice renumbering (PR 13) — invoicing.js/sync.js changed.
 // v19: phones share a real PDF (pdf-export.js, index.html) — adds the
 // vendored html2canvas and jsPDF builds, loaded on first share.
-const CACHE_NAME = "worklogpro-shell-v19";
+const CACHE_NAME = "worklogpro-shell-v20";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
