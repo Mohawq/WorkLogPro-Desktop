@@ -556,6 +556,38 @@ function defineSyncScenarios({ createServer, realtime = true, supabaseStates = f
     assert.equal(phone.queue().length, 0);
     assert.equal(phone.get("syncConflicts").filter((c) => c.table === "invoices").length, 1);
   });
+
+  // 2026-12-18, desktop: localStorage was empty at launch, so wt_state was
+  // rebuilt from the server and every project got a new local id. The push
+  // queue (IndexedDB) survived with ops naming the old local id, and they
+  // were deferred forever ("2 changes waiting to sync").
+  test("queued edits still push after local project ids are rebuilt (2026-12-18 incident)", async () => {
+    const { server, laptop, projectSyncId } = await setup();
+    const exp = addExpense(laptop, "Lunch", 10);
+    await laptop.sync();
+
+    laptop.setOnline(false);
+    const queued = laptop.ref("expenses")[0];
+    queued.amount = 15;
+    laptop.ctx.stampAndSync("expenses", queued);
+    assert.equal(laptop.queue()[0].record.projectSyncId, projectSyncId, "the queued copy names the server project");
+    assert.equal(laptop.ref("expenses")[0].projectSyncId, undefined, "wt_state's record is unchanged");
+
+    // The rebuild: same project (same syncId), a new local id, and the
+    // local records re-tagged with it. The queue is untouched.
+    const project = laptop.ref("projects")[0];
+    const newId = laptop.ctx.generateId() + "-rebuilt";
+    project.id = newId;
+    laptop.ref("expenses").forEach((e) => (e.projectId = newId));
+    laptop.set("activeProjectId", newId);
+
+    laptop.setOnline(true);
+    await laptop.sync();
+    assert.equal(laptop.queue().length, 0, "nothing left deferred");
+    const row = server.row("expenses", exp.syncId);
+    assert.equal(row.amount, 15);
+    assert.equal(row.project_id, projectSyncId);
+  });
 }
 
 module.exports = { defineSyncScenarios };
