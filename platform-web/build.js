@@ -1,4 +1,6 @@
-// platform-web/build.js — Vercel build step.
+// platform-web/build.js — build step for Vercel and for Cloudflare Workers
+// Builds (see wrangler.toml; Workers Builds clones the whole repo, so ../core
+// is always there and the Vercel note below doesn't apply to it).
 //
 // On Vercel, Project Settings has Root Directory set to "platform-web", so
 // this script's cwd (__dirname) IS the entire deployment. Its one job: pull

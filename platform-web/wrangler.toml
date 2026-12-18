@@ -1,0 +1,10 @@
+# The PWA on Cloudflare (Workers static assets, no Worker script). Deployed
+# by Cloudflare Workers Builds: root directory platform-web, build command
+# `node build.js` (copies ../core, ../vendor and ../icon.png in), deploy
+# command `npx wrangler deploy`. The whole folder is served, minus the files
+# listed in .assetsignore. Vercel ignores this file.
+name = "worklogpro-app"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "."
