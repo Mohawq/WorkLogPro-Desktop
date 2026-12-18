@@ -532,6 +532,13 @@ function expenseToParams(record) {
     amount: Number(record.amount) || 0,
     description: record.title || null,
     expense_date: expenseDateToISO(record.date),
+    // Receipt metadata, only when there is one: an omitted key leaves the
+    // server's value alone, and the server also ignores a null (it's
+    // null-safe), so a device that lacks the receipt never unlinks it.
+    // The file itself is uploaded first, by ensureReceiptUploaded().
+    receipt_id: record.receiptId || undefined,
+    file_name: record.receiptId ? record.fileName || null : undefined,
+    file_type: record.receiptId ? record.fileType || null : undefined,
     created_at: null,
     updated_at: msToISO(record.updatedAt),
     deleted_at: record.deletedAt ? msToISO(record.deletedAt) : null,
@@ -561,14 +568,26 @@ function applyExpenseRow(row) {
     title: row.description || "",
     amount: Number(row.amount) || 0,
     category: idx !== -1 ? expenses[idx].category : "Other",
-    // The expenses table has no attachment columns at all — a receipt
-    // uploaded on one device never reaches another. Preserve whatever is
-    // already local (if any) instead of wiping it on every pull.
+    // Receipt: keep whatever is local unless the row names a different
+    // receipt (synced via R2 since 2026-12-18). A null/missing receipt_id
+    // never removes a local receipt: older app versions and devices that
+    // haven't uploaded yet send none. The file itself is downloaded when
+    // first opened (downloadReceipt()).
     fileName: idx !== -1 ? expenses[idx].fileName : null,
     fileType: idx !== -1 ? expenses[idx].fileType : null,
     receiptId: idx !== -1 ? expenses[idx].receiptId || null : null,
     updatedAt: rowUpdated,
   };
+  if (row.receipt_id && row.receipt_id !== merged.receiptId) {
+    // The server's receipt replaces this device's copy. Safe to drop the
+    // old local file: a receipt_id only reaches the server after its file
+    // was uploaded, and two ids for one expense only happen when the same
+    // backup was restored on two devices (the same picture twice).
+    if (merged.receiptId && typeof discardReceipt === "function") discardReceipt(merged.receiptId);
+    merged.receiptId = row.receipt_id;
+    merged.fileName = row.file_name || merged.fileName || null;
+    merged.fileType = row.file_type || merged.fileType || null;
+  }
   // Pre-v8 / fallback receipts still in localStorage — keep them too.
   if (idx !== -1 && expenses[idx].fileData) merged.fileData = expenses[idx].fileData;
   if (idx !== -1) expenses[idx] = merged;
@@ -1044,6 +1063,14 @@ async function pushOneOp(op) {
   const config = TABLE_SYNC_CONFIG[table];
   const row = config.toParams(record);
 
+  // The receipt file goes up before the row that names it, so another
+  // device never pulls a receipt_id with no file behind it.
+  if (table === "expenses" && row.receipt_id && !(await ensureReceiptUploaded(record))) {
+    delete row.receipt_id;
+    delete row.file_name;
+    delete row.file_type;
+  }
+
   let res;
   try {
     res = await window.backend.upsert(table, row);
@@ -1114,6 +1141,103 @@ async function pushOneOp(op) {
   }
 
   return "pushed";
+}
+
+// ---------------------------------------------------------------------
+// Receipt files (R2 via window.backend.putReceipt/getReceipt, Cloudflare
+// only). The bytes stay in core/receipt-store.js's IndexedDB; its entry
+// records `uploaded` once the server has them, so each file goes up once.
+// ---------------------------------------------------------------------
+
+function backendHasReceipts() {
+  return !!(
+    backendReady() &&
+    typeof window.backend.putReceipt === "function" &&
+    typeof window.backend.getReceipt === "function"
+  );
+}
+
+// Called by pushOneOp() before an expense row with a receiptId. Resolves
+// true when the row may name the receipt (uploaded now or before, or the
+// file isn't on this device, i.e. it came from the server), false when the
+// row should go without it (no receipt support, file refused or the
+// server errored; retried at the next sign-in or launch). Throws on
+// network/auth errors so the op stays queued like any other failed push.
+async function ensureReceiptUploaded(record) {
+  if (!record.receiptId || record.deletedAt) return true;
+  if (!backendHasReceipts()) return false;
+  let entry = null;
+  try {
+    entry = await getReceipt(record.receiptId);
+  } catch (err) {
+    entry = null; // IndexedDB unavailable: nothing here to upload
+  }
+  if (!entry || !entry.blob) return true;
+  if (entry.uploaded) return true;
+  try {
+    await window.backend.putReceipt(record.receiptId, entry.blob);
+  } catch (err) {
+    if (err && (err.kind === "network" || err.kind === "auth")) throw err;
+    console.error("WorkLog Pro: receipt upload refused, the expense syncs without it for now:", err);
+    if (err && err.kind === "too-large") {
+      markReceiptFlags(record.receiptId, { uploadRefused: true }).catch(() => {});
+    }
+    return false;
+  }
+  try {
+    await markReceiptFlags(record.receiptId, { uploaded: true });
+  } catch (err) {
+    // Not fatal: the next push just uploads the same file again.
+  }
+  return true;
+}
+
+// Queues every expense whose receipt is on this device but not on the
+// server yet. Each one is re-stamped (a newer updatedAt) because the
+// server only applies newer rows; the push uploads the file first.
+async function queueReceiptUploads() {
+  if (!backendHasReceipts()) return 0;
+  let queued = 0;
+  for (const exp of expenses.slice()) {
+    if (!exp || !exp.receiptId || !exp.syncId || exp.deletedAt) continue;
+    let entry = null;
+    try {
+      entry = await getReceipt(exp.receiptId);
+    } catch (err) {
+      return queued; // no IndexedDB on this device
+    }
+    if (!entry || !entry.blob || entry.uploaded || entry.uploadRefused) continue;
+    const live = expenses.find((e) => e.syncId === exp.syncId);
+    if (!live || live.receiptId !== exp.receiptId) continue;
+    stampAndSync("expenses", live);
+    queued++;
+  }
+  if (queued > 0) {
+    persistState();
+    console.info(`WorkLog Pro: ${queued} receipt(s) queued for upload.`);
+  }
+  return queued;
+}
+
+// Fetches a receipt this device doesn't have from the server and keeps a
+// local copy. Resolves the receipt-store entry shape, or null when it
+// can't (signed out, offline, or the server has no such file).
+async function downloadReceipt(exp) {
+  if (!exp || !exp.receiptId || !backendHasReceipts()) return null;
+  let session = null;
+  try {
+    session = await window.backend.auth.getSession();
+  } catch (e) {}
+  if (!session) return null;
+  const blob = await window.backend.getReceipt(exp.receiptId);
+  if (!blob) return null;
+  const type = exp.fileType || blob.type || null;
+  try {
+    await putReceipt(exp.receiptId, blob, exp.fileName, type, { uploaded: true });
+  } catch (err) {
+    // Still show it; it'll just be downloaded again next time.
+  }
+  return { id: exp.receiptId, blob, name: exp.fileName || null, type, size: blob.size };
 }
 
 // Resolves { changed, failed }: changed = some push came back
@@ -1578,6 +1702,10 @@ async function reconcileLocalWithServer() {
         });
       }
     }
+
+    // Receipts this device has that the server doesn't yet (added before
+    // receipt sync existed, restored from a backup, or a failed upload).
+    await queueReceiptUploads();
 
     // Deletions that hadn't pushed yet when an earlier signOut() cleared
     // the queue are otherwise permanently invisible to sync — by the time

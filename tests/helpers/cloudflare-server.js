@@ -145,6 +145,24 @@ async function createCloudflareServer({ clock, firstInvoiceNumber = 1 } = {}) {
     TEST_UPGRADE: (webSocket, protocol) => ({ status: 101, webSocket, protocol }),
   };
   env.HUB = createHubNamespace(worker.UserHub, () => env);
+  // R2 stand-in (binding RECEIPTS): the three calls receipts.js and the
+  // purge use. r2.objects is the bucket, key -> { bytes, contentType }.
+  const r2 = {
+    objects: new Map(),
+    async put(key, bytes, opts = {}) {
+      const contentType = opts.httpMetadata && opts.httpMetadata.contentType;
+      r2.objects.set(key, { bytes: new Uint8Array(bytes.slice(0)), contentType });
+      return {};
+    },
+    async get(key) {
+      const o = r2.objects.get(key);
+      return o ? { body: o.bytes.slice(), httpMetadata: { contentType: o.contentType } } : null;
+    },
+    async delete(keys) {
+      [].concat(keys).forEach((k) => r2.objects.delete(k));
+    },
+  };
+  env.RECEIPTS = r2;
   const feeds = new Set(); // one per open device socket: { pending: [{ table, raw }] }
   const users = new Map(); // test label ("u1") -> server user id
   const counterSeed = firstInvoiceNumber - 1;
@@ -298,6 +316,7 @@ async function createCloudflareServer({ clock, firstInvoiceNumber = 1 } = {}) {
     clock,
     env,
     db,
+    r2,
     log,
     worker,
     backendFile: "backend-cloudflare.js",

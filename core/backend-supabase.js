@@ -263,6 +263,14 @@ class BackendError extends Error {
     const rpcName = RPC_BY_TABLE[table];
     if (!rpcName) throw new BackendError("other", `Unknown table: ${table}`);
     const c = requireClient();
+    // Supabase's upsert_expense has no receipt columns (receipt sync is
+    // Cloudflare-only, R2): drop them rather than fail with PGRST202.
+    if (table === "expenses") {
+      row = { ...row };
+      delete row.receipt_id;
+      delete row.file_name;
+      delete row.file_type;
+    }
     const { data, error } = await c.rpc(rpcName, rowToParams(row));
     if (error) throw toBackendError(error, table);
     if (!data || data.length === 0) return { applied: false };

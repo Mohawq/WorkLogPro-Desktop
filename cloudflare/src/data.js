@@ -81,9 +81,16 @@ export const TABLES = {
       amount: T.num,
       description: T.text,
       expense_date: T.date,
+      // Receipt attachment (the file itself is in R2, see receipts.js).
+      // Null-safe: a device that doesn't have the receipt (or an older
+      // app version) can never unlink it. There's no "remove receipt"
+      // action in the app, so nothing legitimately sends a null to clear it.
+      receipt_id: T.uuid,
+      file_name: (v, k) => T.text(v, k, 500),
+      file_type: (v, k) => T.text(v, k, 200),
       created_at: T.ts,
     },
-    keep: ["project_id", "created_at"],
+    keep: ["project_id", "receipt_id", "file_name", "file_type", "created_at"],
   },
   invoices: {
     columns: {
@@ -312,6 +319,18 @@ export async function nextInvoiceNumber(env, userId) {
 // Item 9, run by the daily Cron Trigger. Returns rows removed.
 export async function purgeDeleted(env, now = nowMs(env)) {
   const cutoff = iso(now - PURGE_AFTER_MS);
+  // Receipt files of expenses about to be purged go first, so a failed R2
+  // delete leaves the row for tomorrow's run instead of an orphaned file.
+  if (env.RECEIPTS) {
+    const { results } = await env.DB.prepare(
+      `SELECT user_id, receipt_id FROM expenses
+        WHERE deleted_at IS NOT NULL AND deleted_at <= ? AND receipt_id IS NOT NULL`,
+    )
+      .bind(cutoff)
+      .all();
+    const keys = results.map((r) => `${r.user_id}/${r.receipt_id}`);
+    if (keys.length) await env.RECEIPTS.delete(keys);
+  }
   const results = await env.DB.batch(
     Object.keys(TABLES).map((t) =>
       env.DB.prepare(`DELETE FROM ${t} WHERE deleted_at IS NOT NULL AND deleted_at <= ?`).bind(cutoff),

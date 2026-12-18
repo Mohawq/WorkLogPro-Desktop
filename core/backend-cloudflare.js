@@ -56,6 +56,8 @@ class BackendError extends Error {
     "unsupported-field",
     "network",
     "auth",
+    "too-large",
+    "not-found",
     "other",
   ];
   // Same overlap as the Supabase adapter's server cursor: re-pulled rows
@@ -156,6 +158,68 @@ class BackendError extends Error {
       throw new BackendError("auth", message);
     }
     throw new BackendError(KINDS.includes(err.kind) ? err.kind : "other", message);
+  }
+
+  // Receipt files (cloudflare/src/receipts.js): raw bytes, not JSON, and a
+  // longer timeout than row calls since a photo can take a while on a
+  // phone connection. Same auth/401/error-kind handling as request().
+  const CF_RECEIPT_TIMEOUT_MS = 120000;
+  async function requestRaw(method, path, blob) {
+    if (!isCloudflareConfigured()) {
+      throw new BackendError("other", "Cloudflare sync isn't configured yet.");
+    }
+    const session = readSession();
+    if (!session) throw new BackendError("auth", "Not signed in");
+    const headers = { Authorization: `Bearer ${session.token}` };
+    if (blob) headers["Content-Type"] = blob.type || "application/octet-stream";
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), CF_RECEIPT_TIMEOUT_MS) : null;
+    let res;
+    try {
+      res = await fetch(CLOUDFLARE_API_URL + path, {
+        method,
+        headers,
+        body: blob || undefined,
+        signal: controller ? controller.signal : undefined,
+      });
+    } catch (err) {
+      throw new BackendError("network", "Can't reach the sync server. Check your connection.", err);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (res.ok) return res;
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {}
+    const err = (data && data.error) || {};
+    const message = err.message || `Server error (${res.status})`;
+    if (res.status === 401) {
+      const current = readSession();
+      if (current && current.token === session.token) {
+        clearSession();
+        emit("signed-out");
+      }
+      throw new BackendError("auth", message);
+    }
+    throw new BackendError(KINDS.includes(err.kind) ? err.kind : "other", message);
+  }
+
+  // Uploads one receipt file. Idempotent: the same id just overwrites.
+  async function putReceipt(receiptId, blob) {
+    await requestRaw("PUT", `/v1/receipts/${enc(receiptId)}`, blob);
+    return true;
+  }
+
+  // -> Blob, or null when the server has no file under that id.
+  async function getReceipt(receiptId) {
+    try {
+      const res = await requestRaw("GET", `/v1/receipts/${enc(receiptId)}`);
+      return await res.blob();
+    } catch (err) {
+      if (err && err.kind === "not-found") return null;
+      throw err;
+    }
   }
 
   function enc(part) {
@@ -439,5 +503,7 @@ class BackendError extends Error {
     upsertUserSettings,
     nextInvoiceNumber,
     subscribe,
+    putReceipt,
+    getReceipt,
   };
 })();

@@ -18,15 +18,19 @@
 //   GET  /v1/settings             -> { row }
 //   PUT  /v1/settings             -> { applied, row? }
 //   POST /v1/invoice-number       -> { number }
+//   PUT  /v1/receipts/:id         raw file bytes -> { ok, size } (receipts.js)
+//   GET  /v1/receipts/:id         -> the raw file, or 404 kind "not-found"
 //   GET  /v1/health               -> { ok }   (no auth; for deploy checks)
 //   GET  /v1/realtime             WebSocket upgrade, token as subprotocol
 //                                 (see realtime.js)
 //   HUB              Durable Object namespace (UserHub, realtime.js)
+//   RECEIPTS         R2 bucket for expense receipt files (receipts.js)
 
 import { CORS_HEADERS, HttpError, errorResponse, json, nowMs, readJson } from "./http.js";
 import * as auth from "./auth.js";
 import * as data from "./data.js";
 import * as realtime from "./realtime.js";
+import * as receipts from "./receipts.js";
 
 export { UserHub } from "./realtime.js";
 
@@ -95,6 +99,12 @@ async function route(request, env, ctx) {
     }
     return result;
   }
+  if (a === "receipts" && b && !c && method === "PUT") {
+    return receipts.putReceipt(request, env, userId, b);
+  }
+  if (a === "receipts" && b && !c && method === "GET") {
+    return receipts.getReceipt(env, userId, b); // a raw Response
+  }
   if (a === "invoice-number" && method === "POST") {
     return { number: await data.nextInvoiceNumber(env, userId) };
   }
@@ -111,7 +121,8 @@ export async function handleFetch(request, env, ctx) {
       const session = await auth.authenticateToken(env, realtime.tokenFromProtocols(request));
       return await realtime.connect(request, env, session);
     }
-    return json(await route(request, env, ctx));
+    const result = await route(request, env, ctx);
+    return result instanceof Response ? result : json(result);
   } catch (err) {
     return errorResponse(err);
   }

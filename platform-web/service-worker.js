@@ -50,7 +50,9 @@
 // v23: the backend moves to Cloudflare — loads core/backend-cloudflare.js
 // instead of supabase-js + core/backend-supabase.js; sync.js changed.
 // v27: automatic wt_state backup copy (state-backup.js, storage.js, ui.js).
-const CACHE_NAME = "worklogpro-shell-v27";
+// v28: receipts sync through R2 (sync.js, receipt-store.js, ui.js,
+// backend-cloudflare.js, backend-supabase.js).
+const CACHE_NAME = "worklogpro-shell-v28";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.

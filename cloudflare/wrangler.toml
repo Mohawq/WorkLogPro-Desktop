@@ -31,3 +31,9 @@ class_name = "UserHub"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserHub"]
+
+# Expense receipt files (cloudflare/src/receipts.js). Private bucket,
+# created in the dashboard 2026-12-18. Keys: <user_id>/<receipt_id>.
+[[r2_buckets]]
+binding = "RECEIPTS"
+bucket_name = "worklogpro-receipts"
