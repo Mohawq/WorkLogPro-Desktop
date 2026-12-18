@@ -393,27 +393,39 @@
           const hrs = ((Number(log.netDurationMs) || 0) / (1000 * 60 * 60)).toFixed(2);
           return `
                     <label class="flex items-center gap-2 py-1.5 text-xs ${billedBy ? "text-slate-400" : "text-slate-600"}">
-                      <input type="checkbox" class="inv-shift-check" value="${log.id}" ${billedBy ? "" : "checked"} onchange="recomputeProductInvoiceAmount()" />
+                      <input type="checkbox" class="inv-shift-check" value="${log.id}" ${billedBy ? "data-billed" : "checked data-fresh"} onchange="handleInvoicePickRowChange('inv-shift-check')" />
                       <span class="flex-1">${escapeHtml(log.date || "")} — ${hrs} hrs — ${escapeHtml(log.notes || "Normal Shift")}${billedBy ? ` — on invoice ${escapeHtml(invoiceLabel(billedBy))}` : ""}</span>
                     </label>`;
         };
         const expenseRow = (exp, billedBy) => `
                     <label class="flex items-center gap-2 py-1.5 text-xs ${billedBy ? "text-slate-400" : "text-slate-600"}">
-                      <input type="checkbox" class="inv-expense-check" value="${exp.id}" ${billedBy ? "" : "checked"} onchange="recomputeProductInvoiceAmount()" />
+                      <input type="checkbox" class="inv-expense-check" value="${exp.id}" ${billedBy ? "data-billed" : "checked data-fresh"} onchange="handleInvoicePickRowChange('inv-expense-check')" />
                       <span class="flex-1">${escapeHtml(exp.date || "")} — ${escapeHtml(exp.title)} — $${(Number(exp.amount) || 0).toFixed(2)}${billedBy ? ` — on invoice ${escapeHtml(invoiceLabel(billedBy))}` : ""}</span>
                     </label>`;
 
-        const renderPickerList = (records, coveredMap, rowFn, emptyText) => {
+        // Each group of 2+ rows (uninvoiced, and "already invoiced") gets
+        // its own "Select all". The two never touch each other's rows, so
+        // selecting all new shifts can't pull a billed one in by accident;
+        // billing them again takes its own deliberate click.
+        const selectAllRow = (rowClass, group, count, checked) => `
+                    <label class="flex items-center gap-2 py-3 mb-1 border-b border-slate-100 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                      <input type="checkbox" class="inv-select-all" data-target="${rowClass}" data-group="${group}" ${checked ? "checked" : ""} onchange="toggleInvoicePickAll('${rowClass}', '${group}', this.checked)" />
+                      <span class="flex-1">Select all (${count})</span>
+                    </label>`;
+
+        const renderPickerList = (records, coveredMap, rowFn, emptyText, rowClass) => {
           const fresh = records.filter((r) => !coveredMap.has(r.id));
           const billed = records.filter((r) => coveredMap.has(r.id));
           let html =
             fresh.length === 0
               ? `<p class="text-xs text-slate-400 italic">${emptyText}</p>`
-              : fresh.map((r) => rowFn(r, null)).join("");
+              : (fresh.length > 1 ? selectAllRow(rowClass, "fresh", fresh.length, true) : "") +
+                fresh.map((r) => rowFn(r, null)).join("");
           if (billed.length > 0) {
             html += `
                     <details class="mt-1">
                       <summary class="py-3 text-xs text-slate-500 cursor-pointer select-none">Show ${billed.length} already invoiced</summary>
+                      ${billed.length > 1 ? selectAllRow(rowClass, "billed", billed.length, false) : ""}
                       ${billed.map((r) => rowFn(r, coveredMap.get(r.id))).join("")}
                     </details>`;
           }
@@ -425,12 +437,14 @@
           coverage.logs,
           shiftRow,
           "No uninvoiced shifts in this range.",
+          "inv-shift-check",
         );
         document.getElementById("invExpenseChecklist").innerHTML = renderPickerList(
           matchingExpenses,
           coverage.expenses,
           expenseRow,
           "No uninvoiced expenses in this range.",
+          "inv-expense-check",
         );
 
         document.getElementById("invRecordsPicker").classList.remove("hidden");
@@ -438,6 +452,35 @@
         // Invoice + Calculated mode is already on) should reflect that
         // immediately rather than waiting for the first manual toggle.
         recomputeProductInvoiceAmount();
+      }
+
+      // Create Invoice picker: "Select all" checks/unchecks every row of
+      // one group ("fresh" = uninvoiced, "billed" = under "Show N already
+      // invoiced") in one list (shifts or expenses).
+      function toggleInvoicePickAll(rowClass, group, checked) {
+        document
+          .querySelectorAll(`.${rowClass}[data-${group}]`)
+          .forEach((cb) => (cb.checked = !!checked));
+        syncInvoicePickAllState(rowClass);
+        recomputeProductInvoiceAmount();
+      }
+
+      function handleInvoicePickRowChange(rowClass) {
+        syncInvoicePickAllState(rowClass);
+        recomputeProductInvoiceAmount();
+      }
+
+      // Each master is checked when every row of its group is checked,
+      // empty when none is, and the dash (indeterminate) state in between.
+      function syncInvoicePickAllState(rowClass) {
+        document.querySelectorAll(`.inv-select-all[data-target="${rowClass}"]`).forEach((master) => {
+          const rows = Array.from(
+            document.querySelectorAll(`.${rowClass}[data-${master.dataset.group}]`),
+          );
+          const n = rows.filter((cb) => cb.checked).length;
+          master.checked = rows.length > 0 && n === rows.length;
+          master.indeterminate = n > 0 && n < rows.length;
+        });
       }
 
       // Online + signed-in only — server numbering needs both a live
