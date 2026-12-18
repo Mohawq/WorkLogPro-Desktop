@@ -1875,12 +1875,18 @@
     <!-- Mobile tab bar + settings sheet — platform-web-only UI wiring, does
          not touch core/*.js state or storage. -->
     <script src="mobile-nav.js"></script>
+
+    <!-- Automatic wt_state backup copy in its own IndexedDB database. -->
+    <script src="state-backup.js"></script>
     <script>
       window.platformAdapter = {
         // Shares a real PDF where the browser can share files (iPhone,
         // Android), else falls back to the print dialog — pdf-export.js.
         exportPDF: (html, suggestedFileName) =>
           webExportPDF(html, suggestedFileName),
+        // Automatic wt_state copy outside localStorage (state-backup.js).
+        saveStateBackup: (data) => webSaveStateBackup(data),
+        loadStateBackup: () => webLoadStateBackup(),
       };
 
       // PWA installability + basic repeat-visit caching. No offline data

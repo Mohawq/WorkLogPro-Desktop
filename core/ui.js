@@ -74,7 +74,18 @@
 
       // Load persisted state on startup
       window.addEventListener("DOMContentLoaded", async () => {
+        // If localStorage lost wt_state, put back the automatic copy kept
+        // outside it first (core/storage.js). Resolves at once otherwise.
+        const restored = await restoreStateFromBackupIfMissing();
         loadStoredData();
+        if (restored) {
+          const at = getRestoredFromStateBackup().savedAt;
+          alert(
+            "WorkLog Pro's saved data on this device was missing, so it was restored from the automatic backup copy" +
+              (at ? ` (saved ${new Date(at).toLocaleString()})` : "") +
+              ".\n\nIf you use cloud sync, sign in again: anything changed on your other devices since then will sync back.",
+          );
+        }
         // Receipts still in localStorage (pre-v8 data) move to IndexedDB in
         // the background; nothing waits on it. See core/receipt-store.js.
         requestPersistentStorage();

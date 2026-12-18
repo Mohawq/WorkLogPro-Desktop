@@ -1862,6 +1862,9 @@
       window.platformAdapter = {
         exportPDF: (html, suggestedFileName) =>
           window.invoiceAPI.exportPDF(html, suggestedFileName),
+        // Automatic wt_state copy in a file in userData (main.js).
+        saveStateBackup: (data) => window.stateBackupAPI.save(data),
+        loadStateBackup: () => window.stateBackupAPI.load(),
       };
     </script>
   </body>

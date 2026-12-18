@@ -7,3 +7,10 @@ contextBridge.exposeInMainWorld('invoiceAPI', {
   exportPDF: (htmlString, suggestedFileName) =>
     ipcRenderer.invoke('export-invoice-pdf', { html: htmlString, suggestedFileName }),
 });
+
+// The automatic wt_state copy kept in one fixed file in userData (see
+// main.js). The renderer only passes a JSON string; it never names a path.
+contextBridge.exposeInMainWorld('stateBackupAPI', {
+  save: (data) => ipcRenderer.invoke('state-backup-save', data),
+  load: () => ipcRenderer.invoke('state-backup-load'),
+});
