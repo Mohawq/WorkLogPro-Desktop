@@ -220,7 +220,7 @@ Each `invoices[]` entry also carries `numberSource: 'server' | 'local'` and `exp
 
 ### F. English/Arabic Invoice Language (RTL)
 
-`setInvoiceLanguage(lang)` toggles `invoiceDraft.language` between `"en"`/`"ar"`; labels come from the `INVOICE_I18N` dictionary in `generateInvoiceHTML()`.
+`setInvoiceLanguage(lang)` toggles `invoiceDraft.language` between `"en"`/`"ar"`; labels come from the `INVOICE_I18N` dictionary in `generateInvoiceHTML()`. The app's own default line descriptions ("Services Rendered" for the Product Invoice line, "Normal Shift" for a shift with no notes) are stored in English and translated only in the Arabic document, at render time, by `localizeDefaultDescription()` (`core/i18n.js`, map `DEFAULT_LINE_DESCRIPTIONS_I18N`; add any new built-in default there). Text the user typed (notes, expense titles, custom lines) is never translated. Test: `tests/invoice-arabic.test.js`.
 
 RTL is handled by setting `dir="rtl"` on the generated document (and its tables) and letting CSS `direction` do the work — **do not** manually reverse table cell/column arrays for Arabic. Table column order in the markup is always the same logical `date → description → … → amount` sequence in both languages; `direction: rtl` (inherited from `<html dir="rtl">`) automatically mirrors the visual column order, and manually reversing the array on top of that would double-flip it back to the wrong order. Block-level elements that need to visually mirror (the totals block, the signature block) use an explicit `isRTL ? … : …` ternary on `margin-left`/`margin-right` or `text-align` — when touching either, verify the two branches actually differ (a past regression here had both branches producing the same CSS).
 

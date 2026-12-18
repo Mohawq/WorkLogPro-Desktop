@@ -1137,7 +1137,7 @@
           .map((item) => {
             const cells = [
               escapeHtmlForInvoice(item.date),
-              escapeHtmlForInvoice(item.description),
+              escapeHtmlForInvoice(localizeDefaultDescription(item.description, lang)),
               item.hours.toFixed(2),
               `$${item.rate.toFixed(2)}`,
               `$${item.amount.toFixed(2)}`,
@@ -1153,7 +1153,7 @@
         const expenseRows = invoiceData.expenseItems
           .map((item) => {
             const cells = [
-              escapeHtmlForInvoice(item.description),
+              escapeHtmlForInvoice(localizeDefaultDescription(item.description, lang)),
               `$${item.amount.toFixed(2)}`,
             ];
             return `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;

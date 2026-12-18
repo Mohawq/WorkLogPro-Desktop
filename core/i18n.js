@@ -45,4 +45,24 @@
           authorizedSignature: "التوقيع المعتمد",
         },
       };
+
+      // The app's own built-in English line descriptions (not user text): the
+      // Product Invoice line ("Services Rendered", from
+      // buildProductInvoiceLineItem()) and an un-noted shift ("Normal Shift",
+      // from handleCreateInvoiceSubmit()). They're stored in English on the
+      // invoice, so the Arabic invoice translates them at render time only;
+      // the stored data and the English invoice are unchanged. Anything the
+      // user typed (shift notes, expense titles, a custom line) is shown as
+      // written. Matching ignores case and surrounding spaces.
+      const DEFAULT_LINE_DESCRIPTIONS_I18N = {
+        "services rendered": { ar: "الخدمات المقدمة" },
+        "normal shift": { ar: "دوام عادي" },
+      };
+
+      function localizeDefaultDescription(description, lang) {
+        if (typeof description !== "string") return description;
+        const entry =
+          DEFAULT_LINE_DESCRIPTIONS_I18N[description.trim().toLowerCase()];
+        return (entry && entry[lang]) || description;
+      }
 
