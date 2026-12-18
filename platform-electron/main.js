@@ -115,6 +115,47 @@ win.focus();
 });
 }
 
+// Automatic copy of wt_state in a plain file in userData, outside
+// Chromium's localStorage (core/storage.js's restoreStateFromBackupIfMissing()
+// explains why). Written atomically: temp file, then rename. The previous
+// copy is kept as .prev.json and read if the main file is missing or
+// unreadable. Only a JSON string goes in and out; no paths come from the
+// renderer.
+const STATE_BACKUP_FILE = 'wt_state_backup.json';
+const STATE_BACKUP_PREV = 'wt_state_backup.prev.json';
+const MAX_STATE_BACKUP_CHARS = 200 * 1024 * 1024;
+
+ipcMain.handle('state-backup-save', async (event, data) => {
+if (typeof data !== 'string' || data.length === 0 || data.length > MAX_STATE_BACKUP_CHARS) {
+throw new Error('Invalid backup data');
+}
+JSON.parse(data); // never store something that can't be read back
+const dir = app.getPath('userData');
+const file = path.join(dir, STATE_BACKUP_FILE);
+const prev = path.join(dir, STATE_BACKUP_PREV);
+const tmp = path.join(dir, `${STATE_BACKUP_FILE}.tmp`);
+await fs.promises.writeFile(tmp, data, 'utf-8');
+if (fs.existsSync(file)) await fs.promises.copyFile(file, prev);
+await fs.promises.rename(tmp, file);
+return true;
+});
+
+ipcMain.handle('state-backup-load', async () => {
+const dir = app.getPath('userData');
+for (const name of [STATE_BACKUP_FILE, STATE_BACKUP_PREV]) {
+const file = path.join(dir, name);
+try {
+const data = await fs.promises.readFile(file, 'utf-8');
+JSON.parse(data);
+const { mtimeMs } = await fs.promises.stat(file);
+return { data, savedAt: Math.round(mtimeMs) };
+} catch (e) {
+// missing or unreadable: try the previous copy
+}
+}
+return null;
+});
+
 // Renders a fully self-contained invoice HTML string to PDF via a hidden,
 // offscreen window (the renderer has no filesystem/print access under
 // contextIsolation), then writes it to a path the user picks.

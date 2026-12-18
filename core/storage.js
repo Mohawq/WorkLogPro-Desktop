@@ -450,6 +450,7 @@
             }),
           );
           persistErrorAlerted = false;
+          scheduleStateBackup();
           return true;
         } catch (e) {
           // Used to be swallowed silently, so a full localStorage (usually
@@ -563,6 +564,98 @@
 
       function saveExpenses() {
         persistState();
+      }
+
+      // Automatic copy of wt_state outside localStorage (2026-12-18).
+      // Twice that day the desktop app's whole localStorage folder was
+      // recreated empty while an installer replaced the running app, and
+      // the app came up as a fresh install. Anything not yet on the server
+      // would have been lost. So after every successful save, the same
+      // JSON is also handed to window.platformAdapter.saveStateBackup()
+      // (Electron: a file in userData; web: its own IndexedDB database),
+      // and at startup restoreStateFromBackupIfMissing() puts it back
+      // before loadStoredData() runs, if wt_state is missing.
+      // Rules:
+      //  - A state with no records is never backed up, so a wiped/empty
+      //    app can't overwrite the good copy before it's restored.
+      //  - Nothing is backed up after a failed load (loadFailure): the
+      //    in-memory state is partial.
+      //  - Restore only when wt_state is absent. An unreadable wt_state
+      //    keeps its own handling (handleLoadFailure()).
+      // The copy is the same envelope, so loadStoredData()'s migrations
+      // apply to it unchanged, and its syncCursor makes the next pull fetch
+      // everything changed on the server since the copy was taken.
+      const STATE_BACKUP_DELAY_MS = 2000;
+      let stateBackupTimer = null;
+      // Set when this launch restored wt_state from the copy:
+      // { savedAt } (ms, or null if unknown).
+      let restoredFromStateBackup = null;
+
+      function envelopeHasRecords(env) {
+        if (!env || typeof env !== "object") return false;
+        return (
+          ["projects", "logs", "expenses", "invoices"].some(
+            (k) => Array.isArray(env[k]) && env[k].length > 0,
+          ) || !!env.currentShift
+        );
+      }
+
+      function scheduleStateBackup() {
+        const adapter = typeof window !== "undefined" ? window.platformAdapter : null;
+        if (!adapter || typeof adapter.saveStateBackup !== "function") return;
+        if (stateBackupTimer) clearTimeout(stateBackupTimer);
+        stateBackupTimer = setTimeout(() => {
+          stateBackupTimer = null;
+          writeStateBackupNow();
+        }, STATE_BACKUP_DELAY_MS);
+      }
+
+      // Resolves true if a copy was written. Never throws.
+      async function writeStateBackupNow() {
+        try {
+          const adapter = window.platformAdapter;
+          if (!adapter || typeof adapter.saveStateBackup !== "function") return false;
+          if (loadFailure) return false;
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return false;
+          if (!envelopeHasRecords(JSON.parse(raw))) return false;
+          await adapter.saveStateBackup(raw);
+          return true;
+        } catch (e) {
+          console.error("[storage] Automatic backup copy failed (data is still saved locally):", e);
+          return false;
+        }
+      }
+
+      // Called by the bootstrap before loadStoredData(). Resolves true if
+      // wt_state was restored from the copy. Never throws.
+      async function restoreStateFromBackupIfMissing() {
+        try {
+          if (localStorage.getItem(STORAGE_KEY)) return false;
+          const adapter = typeof window !== "undefined" ? window.platformAdapter : null;
+          if (!adapter || typeof adapter.loadStateBackup !== "function") return false;
+          const backup = await adapter.loadStateBackup();
+          if (!backup || typeof backup.data !== "string") return false;
+          if (!envelopeHasRecords(JSON.parse(backup.data))) return false;
+          // Checked again: nothing may have written wt_state meanwhile.
+          if (localStorage.getItem(STORAGE_KEY)) return false;
+          localStorage.setItem(STORAGE_KEY, backup.data);
+          restoredFromStateBackup = { savedAt: Number(backup.savedAt) || null };
+          console.warn(
+            "[storage] wt_state was missing; restored it from the automatic backup copy saved at",
+            restoredFromStateBackup.savedAt
+              ? new Date(restoredFromStateBackup.savedAt).toISOString()
+              : "an unknown time",
+          );
+          return true;
+        } catch (e) {
+          console.error("[storage] Could not restore from the automatic backup copy:", e);
+          return false;
+        }
+      }
+
+      function getRestoredFromStateBackup() {
+        return restoredFromStateBackup;
       }
 
       function loadStoredData() {
