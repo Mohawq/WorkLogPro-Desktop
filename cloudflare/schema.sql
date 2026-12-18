@@ -86,6 +86,9 @@ CREATE TABLE IF NOT EXISTS expenses (
   amount            REAL,
   description       TEXT,
   expense_date      TEXT,
+  receipt_id        TEXT,   -- R2 key suffix (<user_id>/<receipt_id>); never cleared by a null push
+  file_name         TEXT,
+  file_type         TEXT,
   created_at        TEXT,
   updated_at        TEXT NOT NULL,
   deleted_at        TEXT,

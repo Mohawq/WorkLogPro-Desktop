@@ -64,7 +64,9 @@ function _receiptTx(mode, fn) {
   );
 }
 
-async function putReceipt(id, blob, name, type) {
+// `flags` (optional): { uploaded: true } when the server already has this
+// file (core/sync.js's receipt upload/download), so it isn't sent again.
+async function putReceipt(id, blob, name, type, flags) {
   await _receiptTx("readwrite", (store) =>
     store.put({
       id,
@@ -73,8 +75,16 @@ async function putReceipt(id, blob, name, type) {
       type: type || blob.type || null,
       size: blob.size,
       savedAt: Date.now(),
+      ...(flags || {}),
     }),
   );
+}
+
+// Merges flags ({ uploaded } / { uploadRefused }) into a stored entry.
+async function markReceiptFlags(id, flags) {
+  const entry = await getReceipt(id);
+  if (!entry) return;
+  await _receiptTx("readwrite", (store) => store.put({ ...entry, ...flags }));
 }
 
 // Resolves to the stored entry ({ id, blob, name, type, size }) or null.
@@ -145,7 +155,16 @@ async function getReceiptDataUrl(exp) {
   if (!exp) return null;
   if (exp.fileData) return exp.fileData;
   if (!exp.receiptId) return null;
-  const entry = await getReceipt(exp.receiptId);
+  let entry = await getReceipt(exp.receiptId);
+  // Synced from another device and never opened here: fetch it now
+  // (core/sync.js), so a backup holds every receipt.
+  if ((!entry || !entry.blob) && typeof downloadReceipt === "function") {
+    try {
+      entry = await downloadReceipt(exp);
+    } catch (err) {
+      entry = null;
+    }
+  }
   return entry && entry.blob ? blobToDataUrl(entry.blob) : null;
 }
 
@@ -206,7 +225,15 @@ function migrateReceiptsToIndexedDB() {
     } finally {
       _receiptMigrationRunning = null;
     }
-    if (moved > 0) console.info(`WorkLog Pro: moved ${moved} receipt(s) to IndexedDB.`);
+    if (moved > 0) {
+      console.info(`WorkLog Pro: moved ${moved} receipt(s) to IndexedDB.`);
+      // New local receipts (e.g. a restored backup): send them up too.
+      if (typeof queueReceiptUploads === "function") {
+        queueReceiptUploads().catch((err) =>
+          console.error("WorkLog Pro: couldn't queue receipt uploads:", err),
+        );
+      }
+    }
     return moved;
   })();
   return _receiptMigrationRunning;

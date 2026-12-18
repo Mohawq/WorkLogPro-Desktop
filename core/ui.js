@@ -641,6 +641,17 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
           } catch (err) {
             console.error("WorkLog Pro: couldn't open receipt:", err);
           }
+          // Synced from another device and not opened here yet: download
+          // it from the server (core/sync.js), which also keeps a copy.
+          if ((!entry || !entry.blob) && typeof downloadReceipt === "function") {
+            try {
+              entry = await downloadReceipt(item);
+            } catch (err) {
+              console.error("WorkLog Pro: couldn't download receipt:", err);
+              alert("This receipt is on your other device. Couldn't download it right now; check your connection and try again.");
+              return;
+            }
+          }
           if (!entry || !entry.blob) {
             alert("This receipt file couldn't be found on this device.");
             return;
