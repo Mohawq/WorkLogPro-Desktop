@@ -49,7 +49,7 @@
 // v22: sync.js stops re-queueing a flagged invoice the server still refuses.
 // v23: the backend moves to Cloudflare — loads core/backend-cloudflare.js
 // instead of supabase-js + core/backend-supabase.js; sync.js changed.
-const CACHE_NAME = "worklogpro-shell-v23";
+const CACHE_NAME = "worklogpro-shell-v24";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
