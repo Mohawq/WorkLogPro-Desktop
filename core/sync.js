@@ -68,6 +68,22 @@ function projectSyncIdForPush(record) {
   return record.projectSyncId || resolveProjectSyncId(record.projectId);
 }
 
+// The copy of a shift/expense/invoice that goes into the push queue also
+// carries its project's server id (projectSyncId), read when it's queued.
+// Called by enqueueSyncOp() (core/sync-queue.js). Only the queued copy
+// gets it, never the wt_state record, so there's no schema change.
+// Why: a local project id isn't stable. On 2026-12-18 the desktop started
+// with an empty localStorage and rebuilt everything from the server, so
+// every project got a new local id. The queue (IndexedDB) survived, and
+// its two ops still named the old local id, so they were "deferred"
+// forever ("2 changes waiting to sync"). The server id never changes.
+function queuedRecordFor(table, record) {
+  if (table !== "shifts" && table !== "expenses" && table !== "invoices") return record;
+  if (!record || record.projectSyncId) return record;
+  const projectSyncId = resolveProjectSyncId(record.projectId);
+  return projectSyncId ? { ...record, projectSyncId } : record;
+}
+
 function resolveLocalProjectId(projectSyncId) {
   const project = projects.find((p) => p.syncId === projectSyncId);
   return project ? project.id : null;

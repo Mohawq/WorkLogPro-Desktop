@@ -334,6 +334,7 @@ function createDevice(server, { userId = "u1", clockOffsetMs = 0 } = {}) {
   // (a re-queue replaces the record but keeps the op's id and position),
   // records stored as copies (IndexedDB structured-clones them).
   ctx.enqueueSyncOp = (table, record) => {
+    if (typeof ctx.queuedRecordFor === "function") record = ctx.queuedRecordFor(table, record);
     const existing = state.ops.find(
       (o) => o.table === table && o.recordSyncId === record.syncId,
     );

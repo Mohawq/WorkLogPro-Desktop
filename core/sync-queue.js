@@ -42,6 +42,9 @@ function openSyncDb() {
 // clock out are all the same shift row) coalesce into a single push
 // instead of piling up duplicate ops.
 async function enqueueSyncOp(table, record) {
+  // The queued copy also carries the project's server id (core/sync.js's
+  // queuedRecordFor()), so it still pushes if local ids are rebuilt.
+  if (typeof queuedRecordFor === "function") record = queuedRecordFor(table, record);
   const db = await openSyncDb();
   const tx = db.transaction(PENDING_OPS_STORE, "readwrite");
   const store = tx.objectStore(PENDING_OPS_STORE);
