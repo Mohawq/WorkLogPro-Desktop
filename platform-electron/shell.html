@@ -137,34 +137,27 @@
             </button>
           </div>
 
-          <!-- Backup & Restore Buttons in Header -->
+          <!-- Settings panel button (rate, signature, cloud sync, backup) -->
           <button
-            onclick="exportData()"
-            title="Backup data to file"
+            type="button"
+            id="settingsPanelBtn"
+            onclick="openSettingsPanel()"
+            title="Settings, cloud sync and backup"
+            aria-controls="settingsPanel"
+            aria-expanded="false"
             class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition flex items-center gap-2"
           >
-            <i class="fa-solid fa-download text-indigo-400"></i> Backup Data
+            <i class="fa-solid fa-gear text-indigo-400"></i> Settings
           </button>
-          <label
-            title="Restore data from backup file"
-            class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition cursor-pointer flex items-center gap-2"
-          >
-            <i class="fa-solid fa-upload text-emerald-400"></i> Restore Data
-            <input
-              type="file"
-              id="importFileInput"
-              accept=".json"
-              onchange="importData(event)"
-              class="hidden"
-            />
-          </label>
 
           <!-- Sync status — core/auth.js's renderSyncStatus(). Hidden
                until the session check resolves / when Supabase isn't
                configured. -->
           <div
             data-sync-status
-            class="hidden flex items-center gap-2 bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap"
+            onclick="openSettingsPanel()"
+            title="Open Cloud Sync settings"
+            class="hidden cursor-pointer hover:bg-slate-700 flex items-center gap-2 bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap"
             aria-live="polite"
           >
             <span data-sync-dot class="inline-block w-2 h-2 rounded-full shrink-0 bg-slate-400"></span>
@@ -323,12 +316,280 @@
       </div>
     </div>
 
+    <!-- Settings Panel (desktop shell only) — slide-over opened from the
+         header's Settings button. Holds what used to fill the left column
+         (hourly rate, signature, cloud sync) plus backup/restore from the
+         header. Same ids as before, so core/ renders into it unchanged;
+         #authFormBlock still moves between here and the first-run screen. -->
+    <div
+      id="settingsPanel"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settingsPanelTitle"
+      onclick="if (event.target === this) closeSettingsPanel()"
+      class="hidden modal-transition fixed inset-0 z-40 flex justify-end bg-slate-900/40"
+    >
+      <aside class="w-full max-w-md h-full overflow-y-auto bg-slate-50 shadow-2xl p-6 space-y-6">
+        <div class="flex items-center justify-between">
+          <h2 id="settingsPanelTitle" class="text-lg font-bold text-slate-800">Settings</h2>
+          <button
+            type="button"
+            onclick="closeSettingsPanel()"
+            title="Close"
+            class="w-10 h-10 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
+          >
+            <i class="fa-solid fa-xmark text-xl"></i>
+          </button>
+        </div>
+
+            <!-- Settings / Rates — split into two clearly-labeled sections
+                 (audit Top-5 #3: this used to bundle rate/notes/signature/
+                 cloud-sync into one flat list with only thin border-t
+                 dividers between them). Cloud Sync moved into its own card
+                 below instead of a third section here — it's a materially
+                 different kind of setting (account/auth vs. shift/invoice
+                 preferences) and was getting no more visual weight than a
+                 placeholder notes field; giving it a whole card is what
+                 actually fixes that, not just a better label. -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 space-y-6">
+              <h2
+                class="text-xs font-semibold text-slate-400 uppercase tracking-wider"
+              >
+                Shift Settings
+              </h2>
+
+              <div>
+                <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
+                  Pay Rate
+                </h3>
+                <div class="space-y-3">
+                  <div>
+                    <label
+                      for="hourlyRate"
+                      class="block text-xs font-medium text-slate-700 mb-1"
+                      >Hourly Pay Rate ($)</label
+                    >
+                    <div class="relative rounded-md shadow-sm">
+                      <div
+                        class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400"
+                      >
+                        $
+                      </div>
+                      <input
+                        type="number"
+                        id="hourlyRate"
+                        value="20.00"
+                        step="0.50"
+                        min="0"
+                        onchange="saveRate()"
+                        class="block w-full rounded-xl border-slate-300 pl-8 pr-3 py-2 text-sm border focus:ring-2 focus:ring-primary focus:outline-none"
+                      />
+                    </div>
+                    <p id="rateProjectHint" class="text-xs text-slate-400 mt-1">
+                      Select a project to set its rate
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="border-t border-slate-100 pt-6">
+                <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
+                  Invoice Signature
+                </h3>
+                <div class="flex items-center gap-3">
+                  <img
+                    id="signaturePreview"
+                    src=""
+                    alt="Signature preview"
+                    class="hidden h-10 max-w-[100px] object-contain border border-slate-200 rounded-lg bg-white p-1"
+                  />
+                  <span id="signatureEmptyLabel" class="text-xs text-slate-400"
+                    >No signature uploaded</span
+                  >
+                  <label
+                    class="cursor-pointer text-xs text-indigo-600 hover:text-indigo-800 font-semibold"
+                  >
+                    Upload
+                    <input
+                      type="file"
+                      id="signatureFileInput"
+                      accept="image/png, image/jpeg"
+                      onchange="handleSignatureUpload(event)"
+                      class="hidden"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    id="signatureRemoveBtn"
+                    onclick="removeSignature()"
+                    class="hidden text-xs text-destructive hover:text-destructive font-semibold"
+                  >
+                    Remove
+                  </button>
+                </div>
+                <p class="text-xs text-slate-400 mt-1">
+                  Appears automatically on every generated invoice.
+                </p>
+              </div>
+            </div>
+
+            <!-- Cloud Sync (Supabase) — see core/auth.js/core/sync.js. Markup
+                 only here; all behavior lives in core/, identical ids to
+                 platform-web/index.html's copy of this block. Its own card
+                 (see comment above), not a third section in Shift Settings. -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+              <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
+                Cloud Sync
+              </h2>
+
+              <div id="authSignedOutSection" class="space-y-3">
+                <!-- Password is the only sign-in method — magic link was
+                     removed. It couldn't work for an installed iOS
+                     home-screen PWA (isolated storage context from Safari;
+                     completing a magic link always bounces through Safari,
+                     so the session never reached the installed app), and
+                     password auth covers every case magic link did plus
+                     that one. See CLAUDE.md section 4L.
+
+                     #authFormBlock is this form's normal home — it also
+                     gets moved (not copied) onto the first-run
+                     sign-in-or-skip screen when that's showing instead.
+                     See core/projects.js's showFirstRunScreen(). -->
+                <div id="authFormBlock">
+                  <form
+                    id="authPasswordForm"
+                    onsubmit="handlePasswordAuthSubmit(event)"
+                    class="space-y-2"
+                  >
+                    <input type="hidden" id="authPasswordFormMode" value="signin" />
+                    <input
+                      type="email"
+                      id="authPasswordEmailInput"
+                      required
+                      placeholder="you@example.com"
+                      class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-primary focus:outline-none"
+                    />
+                    <div class="relative">
+                      <input
+                        type="password"
+                        id="authPasswordInput"
+                        required
+                        minlength="6"
+                        placeholder="Password"
+                        class="w-full px-3 py-2 pr-9 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-primary focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onclick="togglePasswordVisibility()"
+                        title="Show/hide password"
+                        class="absolute inset-y-0 right-0 w-9 flex items-center justify-center text-slate-400 hover:text-slate-600"
+                      >
+                        <i id="authPasswordToggleIcon" class="fa-solid fa-eye text-xs"></i>
+                      </button>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        id="authSignUpToggle"
+                        onclick="togglePasswordSignUpMode()"
+                        class="text-xs text-indigo-600 hover:text-indigo-800 font-semibold"
+                      >
+                        New here? Create an account
+                      </button>
+                      <button
+                        type="submit"
+                        id="authPasswordSubmitBtn"
+                        class="px-3 py-2 bg-primary hover:bg-primary/90 disabled:bg-slate-300 text-white text-xs font-semibold rounded-xl transition"
+                      >
+                        Sign In
+                      </button>
+                    </div>
+                  </form>
+
+                  <p id="authStatusMessage" class="text-xs text-slate-400 mt-2"></p>
+                </div>
+              </div>
+
+              <div id="authSignedInSection" class="hidden space-y-3">
+                <p class="text-xs text-slate-600">
+                  Signed in as
+                  <span id="authUserEmail" class="font-medium"></span>
+                </p>
+                <div
+                  data-sync-status
+                  class="hidden flex items-center gap-1.5 text-xs font-medium text-slate-600"
+                >
+                  <span data-sync-dot class="inline-block w-2 h-2 rounded-full shrink-0 bg-slate-400"></span>
+                  <span data-sync-text></span>
+                </div>
+                <p id="authLastSyncedText" class="text-xs text-slate-400">
+                  Not synced yet
+                </p>
+                <div class="flex gap-2">
+                  <button
+                    type="button"
+                    id="authSyncNowBtn"
+                    onclick="handleSyncNowClick()"
+                    class="flex-1 py-2 bg-indigo-50 hover:bg-indigo-100 disabled:bg-slate-100 disabled:text-slate-400 text-indigo-700 text-xs font-semibold rounded-xl border border-indigo-200 transition"
+                  >
+                    Sync Now
+                  </button>
+                  <button
+                    type="button"
+                    onclick="handleSignOutClick()"
+                    class="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold rounded-xl transition"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+
+                <!-- Sync Conflicts — see core/auth.js's renderSyncConflicts().
+                     Hidden whenever syncConflicts is empty (the normal case). -->
+                <div id="syncConflictsSection" class="hidden pt-2 border-t border-destructive/20">
+                  <p class="text-xs font-semibold text-destructive uppercase tracking-wider mb-1">
+                    Sync Conflicts
+                  </p>
+                  <ul id="syncConflictsList" class="space-y-1.5 text-xs text-slate-600"></ul>
+                </div>
+              </div>
+            </div>
+
+        <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 space-y-3">
+          <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+            Backup &amp; Restore
+          </h2>
+          <div class="flex gap-3">
+              <button
+                onclick="exportData()"
+                title="Backup data to file"
+                class="flex-1 justify-center px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-sm font-semibold rounded-xl transition flex items-center gap-2"
+              >
+                <i class="fa-solid fa-download text-slate-500"></i> Backup Data
+              </button>
+              <label
+                title="Restore data from backup file"
+                class="flex-1 justify-center px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-sm font-semibold rounded-xl transition cursor-pointer flex items-center gap-2"
+              >
+                <i class="fa-solid fa-upload text-slate-500"></i> Restore Data
+                <input
+                  type="file"
+                  id="importFileInput"
+                  accept=".json"
+                  onchange="importData(event)"
+                  class="hidden"
+                />
+              </label>
+          </div>
+        </div>
+      </aside>
+    </div>
+
     <!-- Main Container -->
     <main
       class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 grid grid-cols-1 lg:grid-cols-3 gap-8"
     >
-      <!-- Left Column: Shift Controller & Settings -->
-      <section class="space-y-6">
+      <!-- Left Column: Shift Controller (settings live in #settingsPanel) -->
+      <section class="space-y-6 lg:sticky lg:top-6 self-start">
         <!-- Clock Control Card -->
         <div
           class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 space-y-5"
@@ -380,6 +641,22 @@
             </button>
           </div>
 
+          <!-- Shift notes (moved here from Shift Settings: used while a
+               shift runs, so it stays on screen) -->
+          <div>
+            <label
+              for="notesInput"
+              class="block text-xs font-medium text-slate-700 mb-1"
+              >Active Shift Notes</label
+            >
+            <input
+              type="text"
+              id="notesInput"
+              placeholder="Task details, job code..."
+              class="block w-full rounded-xl border-slate-300 px-3 py-2 text-sm border focus:ring-2 focus:ring-primary focus:outline-none"
+            />
+          </div>
+
           <!-- Action Buttons -->
           <div class="space-y-3">
             <button
@@ -420,246 +697,6 @@
           </div>
         </div>
 
-        <!-- Settings / Rates — split into two clearly-labeled sections
-             (audit Top-5 #3: this used to bundle rate/notes/signature/
-             cloud-sync into one flat list with only thin border-t
-             dividers between them). Cloud Sync moved into its own card
-             below instead of a third section here — it's a materially
-             different kind of setting (account/auth vs. shift/invoice
-             preferences) and was getting no more visual weight than a
-             placeholder notes field; giving it a whole card is what
-             actually fixes that, not just a better label. -->
-        <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 space-y-6">
-          <h2
-            class="text-xs font-semibold text-slate-400 uppercase tracking-wider"
-          >
-            Shift Settings
-          </h2>
-
-          <div>
-            <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
-              Pay &amp; Notes
-            </h3>
-            <div class="space-y-3">
-              <div>
-                <label
-                  for="hourlyRate"
-                  class="block text-xs font-medium text-slate-700 mb-1"
-                  >Hourly Pay Rate ($)</label
-                >
-                <div class="relative rounded-md shadow-sm">
-                  <div
-                    class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400"
-                  >
-                    $
-                  </div>
-                  <input
-                    type="number"
-                    id="hourlyRate"
-                    value="20.00"
-                    step="0.50"
-                    min="0"
-                    onchange="saveRate()"
-                    class="block w-full rounded-xl border-slate-300 pl-8 pr-3 py-2 text-sm border focus:ring-2 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <p id="rateProjectHint" class="text-xs text-slate-400 mt-1">
-                  Select a project to set its rate
-                </p>
-              </div>
-              <div>
-                <label
-                  for="notesInput"
-                  class="block text-xs font-medium text-slate-700 mb-1"
-                  >Active Shift Notes</label
-                >
-                <input
-                  type="text"
-                  id="notesInput"
-                  placeholder="Task details, job code..."
-                  class="block w-full rounded-xl border-slate-300 px-3 py-2 text-sm border focus:ring-2 focus:ring-primary focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div class="border-t border-slate-100 pt-6">
-            <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
-              Invoice Signature
-            </h3>
-            <div class="flex items-center gap-3">
-              <img
-                id="signaturePreview"
-                src=""
-                alt="Signature preview"
-                class="hidden h-10 max-w-[100px] object-contain border border-slate-200 rounded-lg bg-white p-1"
-              />
-              <span id="signatureEmptyLabel" class="text-xs text-slate-400"
-                >No signature uploaded</span
-              >
-              <label
-                class="cursor-pointer text-xs text-indigo-600 hover:text-indigo-800 font-semibold"
-              >
-                Upload
-                <input
-                  type="file"
-                  id="signatureFileInput"
-                  accept="image/png, image/jpeg"
-                  onchange="handleSignatureUpload(event)"
-                  class="hidden"
-                />
-              </label>
-              <button
-                type="button"
-                id="signatureRemoveBtn"
-                onclick="removeSignature()"
-                class="hidden text-xs text-destructive hover:text-destructive font-semibold"
-              >
-                Remove
-              </button>
-            </div>
-            <p class="text-xs text-slate-400 mt-1">
-              Appears automatically on every generated invoice.
-            </p>
-          </div>
-        </div>
-
-        <!-- Cloud Sync (Supabase) — see core/auth.js/core/sync.js. Markup
-             only here; all behavior lives in core/, identical ids to
-             platform-web/index.html's copy of this block. Its own card
-             (see comment above), not a third section in Shift Settings. -->
-        <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
-          <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
-            Cloud Sync
-          </h2>
-
-          <div id="authSignedOutSection" class="space-y-3">
-            <!-- Password is the only sign-in method — magic link was
-                 removed. It couldn't work for an installed iOS
-                 home-screen PWA (isolated storage context from Safari;
-                 completing a magic link always bounces through Safari,
-                 so the session never reached the installed app), and
-                 password auth covers every case magic link did plus
-                 that one. See CLAUDE.md section 4L.
-
-                 #authFormBlock is this form's normal home — it also
-                 gets moved (not copied) onto the first-run
-                 sign-in-or-skip screen when that's showing instead.
-                 See core/projects.js's showFirstRunScreen(). -->
-            <div id="authFormBlock">
-              <form
-                id="authPasswordForm"
-                onsubmit="handlePasswordAuthSubmit(event)"
-                class="space-y-2"
-              >
-                <input type="hidden" id="authPasswordFormMode" value="signin" />
-                <input
-                  type="email"
-                  id="authPasswordEmailInput"
-                  required
-                  placeholder="you@example.com"
-                  class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-primary focus:outline-none"
-                />
-                <div class="relative">
-                  <input
-                    type="password"
-                    id="authPasswordInput"
-                    required
-                    minlength="6"
-                    placeholder="Password"
-                    class="w-full px-3 py-2 pr-9 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-primary focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onclick="togglePasswordVisibility()"
-                    title="Show/hide password"
-                    class="absolute inset-y-0 right-0 w-9 flex items-center justify-center text-slate-400 hover:text-slate-600"
-                  >
-                    <i id="authPasswordToggleIcon" class="fa-solid fa-eye text-xs"></i>
-                  </button>
-                </div>
-                <div class="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    id="authSignUpToggle"
-                    onclick="togglePasswordSignUpMode()"
-                    class="text-xs text-indigo-600 hover:text-indigo-800 font-semibold"
-                  >
-                    New here? Create an account
-                  </button>
-                  <button
-                    type="submit"
-                    id="authPasswordSubmitBtn"
-                    class="px-3 py-2 bg-primary hover:bg-primary/90 disabled:bg-slate-300 text-white text-xs font-semibold rounded-xl transition"
-                  >
-                    Sign In
-                  </button>
-                </div>
-              </form>
-
-              <p id="authStatusMessage" class="text-xs text-slate-400 mt-2"></p>
-            </div>
-          </div>
-
-          <div id="authSignedInSection" class="hidden space-y-3">
-            <p class="text-xs text-slate-600">
-              Signed in as
-              <span id="authUserEmail" class="font-medium"></span>
-            </p>
-            <div
-              data-sync-status
-              class="hidden flex items-center gap-1.5 text-xs font-medium text-slate-600"
-            >
-              <span data-sync-dot class="inline-block w-2 h-2 rounded-full shrink-0 bg-slate-400"></span>
-              <span data-sync-text></span>
-            </div>
-            <p id="authLastSyncedText" class="text-xs text-slate-400">
-              Not synced yet
-            </p>
-            <div class="flex gap-2">
-              <button
-                type="button"
-                id="authSyncNowBtn"
-                onclick="handleSyncNowClick()"
-                class="flex-1 py-2 bg-indigo-50 hover:bg-indigo-100 disabled:bg-slate-100 disabled:text-slate-400 text-indigo-700 text-xs font-semibold rounded-xl border border-indigo-200 transition"
-              >
-                Sync Now
-              </button>
-              <button
-                type="button"
-                onclick="handleSignOutClick()"
-                class="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold rounded-xl transition"
-              >
-                Sign Out
-              </button>
-            </div>
-
-            <!-- Sync Conflicts — see core/auth.js's renderSyncConflicts().
-                 Hidden whenever syncConflicts is empty (the normal case). -->
-            <div id="syncConflictsSection" class="hidden pt-2 border-t border-destructive/20">
-              <p class="text-xs font-semibold text-destructive uppercase tracking-wider mb-1">
-                Sync Conflicts
-              </p>
-              <ul id="syncConflictsList" class="space-y-1.5 text-xs text-slate-600"></ul>
-            </div>
-          </div>
-        </div>
-
-        <!-- Action Buttons Grid -->
-        <div class="grid grid-cols-2 gap-3">
-          <button
-            onclick="toggleManualEntryModal()"
-            class="w-full py-2.5 px-3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-medium rounded-xl transition text-xs sm:text-sm flex items-center justify-center gap-2"
-          >
-            <i class="fa-solid fa-pen-to-square"></i> Add Past Entry
-          </button>
-          <button
-            onclick="toggleExpenseModal()"
-            class="w-full py-2.5 px-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-medium rounded-xl border border-indigo-200 transition text-xs sm:text-sm flex items-center justify-center gap-2"
-          >
-            <i class="fa-solid fa-file-invoice-dollar"></i> Add Expense/Bill
-          </button>
-        </div>
       </section>
 
       <!-- Right Column: Shift History & Summaries -->
@@ -733,7 +770,7 @@
               onclick="toggleCollapsibleSection('logsHistory')"
               aria-expanded="true"
               aria-controls="logsHistoryBody"
-              class="w-full flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              class="w-full sm:flex-1 flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <div>
                 <h2 class="text-lg font-bold text-slate-800">
@@ -756,6 +793,13 @@
                   class="fa-solid fa-chevron-up transition-transform"
                 ></i>
               </span>
+            </button>
+            <button
+              type="button"
+              onclick="toggleManualEntryModal()"
+              class="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-sm font-semibold rounded-xl transition flex items-center gap-2 shrink-0"
+            >
+              <i class="fa-solid fa-plus"></i> Add Past Entry
             </button>
           </div>
 
@@ -793,7 +837,7 @@
           </div>
         </div>
 
-        <!-- Expenses & Invoices History Table -->
+        <!-- Reimbursable Expenses Table -->
         <div
           class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden"
         >
@@ -810,7 +854,7 @@
             >
               <div>
                 <h2 class="text-lg font-bold text-slate-800">
-                  Reimbursable Expenses & Invoices
+                  Reimbursable Expenses
                   <span
                     id="expensesSectionCount"
                     class="ml-2 align-middle text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5"
@@ -831,10 +875,11 @@
               </span>
             </button>
             <button
-              onclick="openCreateInvoiceModal()"
-              class="px-3 py-1.5 bg-primary hover:bg-primary/90 text-white text-xs font-semibold rounded-xl transition flex items-center gap-2"
+              type="button"
+              onclick="toggleExpenseModal()"
+              class="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-sm font-semibold rounded-xl transition flex items-center gap-2 shrink-0"
             >
-              <i class="fa-solid fa-file-invoice"></i> Create Invoice
+              <i class="fa-solid fa-plus"></i> Add Expense
             </button>
           </div>
 
@@ -881,7 +926,7 @@
               onclick="toggleCollapsibleSection('invoicesSection')"
               aria-expanded="true"
               aria-controls="invoicesSectionBody"
-              class="w-full flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              class="w-full sm:flex-1 flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <div>
                 <h2 class="text-lg font-bold text-slate-800">
@@ -904,6 +949,13 @@
                   class="fa-solid fa-chevron-up transition-transform"
                 ></i>
               </span>
+            </button>
+            <button
+              type="button"
+              onclick="openCreateInvoiceModal()"
+              class="px-3 py-2 bg-primary hover:bg-primary/90 text-white text-sm font-semibold rounded-xl transition flex items-center gap-2 shrink-0"
+            >
+              <i class="fa-solid fa-file-invoice"></i> Create Invoice
             </button>
           </div>
 
@@ -1783,6 +1835,28 @@
             updateSectionCount(name);
           }
         });
+      });
+
+      // Settings panel (desktop shell only). Escape or a click on the
+      // backdrop closes it, like the other modals.
+      function openSettingsPanel() {
+        const panel = document.getElementById("settingsPanel");
+        if (!panel) return;
+        panel.classList.remove("hidden");
+        document.getElementById("settingsPanelBtn")?.setAttribute("aria-expanded", "true");
+      }
+
+      function closeSettingsPanel() {
+        const panel = document.getElementById("settingsPanel");
+        if (!panel) return;
+        panel.classList.add("hidden");
+        document.getElementById("settingsPanelBtn")?.setAttribute("aria-expanded", "false");
+      }
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+        const panel = document.getElementById("settingsPanel");
+        if (panel && !panel.classList.contains("hidden")) closeSettingsPanel();
       });
 
       window.platformAdapter = {
