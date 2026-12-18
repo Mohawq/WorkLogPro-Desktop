@@ -1,0 +1,9 @@
+# Build and config files: not part of the app, never served.
+build.js
+package.json
+package-lock.json
+wrangler.toml
+.gitignore
+.assetsignore
+.wrangler
+node_modules
