@@ -1780,6 +1780,18 @@
 
     <!-- Core app logic (platform-agnostic) — loaded in dependency order.
          Each file's own header comment explains what it owns. -->
+    <script>
+      // Electron on Windows: after the renderer's own alert()/confirm()
+      // closes, text fields can stop taking keyboard input until the window
+      // loses and regains focus (2026-12-21: an invoice's added line item
+      // couldn't be named, and its amount only moved with the arrows). So
+      // both go to a native message box in main.js, which hands focus back
+      // to the page afterwards. core/ keeps calling plain alert()/confirm().
+      if (window.dialogAPI) {
+        window.alert = (message) => window.dialogAPI.alert(message);
+        window.confirm = (message) => window.dialogAPI.confirm(message);
+      }
+    </script>
     <script src="../core/state.js"></script>
     <script src="../core/storage.js"></script>
     <script src="../core/receipt-store.js"></script>

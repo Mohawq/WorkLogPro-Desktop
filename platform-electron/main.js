@@ -36,6 +36,42 @@ function focusExistingWindow() {
   win.focus();
 }
 
+// Gives keyboard focus back to the page. On Windows, after a dialog closes
+// (the renderer's own alert/confirm, or the PDF save dialog), Electron can
+// leave the page unable to take typing until the window is refocused by
+// hand: fields click, number arrows work, but keys do nothing.
+function refocusPage() {
+  if (!win || win.isDestroyed()) return;
+  win.focus();
+  win.webContents.focus();
+}
+
+// Native replacement for the renderer's alert()/confirm() (see preload.js
+// and shell.html). Returns true for OK.
+ipcMain.on('dialog-sync', (event, { kind, message } = {}) => {
+  const isConfirm = kind === 'confirm';
+  let ok = !isConfirm;
+  try {
+    const owner = win && !win.isDestroyed() ? win : undefined;
+    const options = {
+      type: isConfirm ? 'question' : 'info',
+      title: 'WorkLog Pro',
+      message: String(message ?? ''),
+      buttons: isConfirm ? ['OK', 'Cancel'] : ['OK'],
+      defaultId: 0,
+      cancelId: isConfirm ? 1 : 0,
+      noLink: true,
+    };
+    const choice = owner
+      ? dialog.showMessageBoxSync(owner, options)
+      : dialog.showMessageBoxSync(options);
+    ok = isConfirm ? choice === 0 : true;
+  } finally {
+    event.returnValue = ok;
+    setTimeout(refocusPage, 0);
+  }
+});
+
 function createWindow() {
 win = new BrowserWindow({
 width: 1100,
@@ -167,6 +203,7 @@ filters: [{ name: 'PDF Documents', extensions: ['pdf'] }]
 });
 
 if (canceled || !filePath) {
+refocusPage();
 return { success: false, error: 'canceled' };
 }
 
@@ -202,6 +239,7 @@ return { success: false, error: err.message };
 } finally {
 if (pdfWin) pdfWin.destroy();
 fs.unlink(tempHtmlPath, () => {});
+refocusPage();
 }
 });
 

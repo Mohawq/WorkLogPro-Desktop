@@ -14,3 +14,13 @@ contextBridge.exposeInMainWorld('stateBackupAPI', {
   save: (data) => ipcRenderer.invoke('state-backup-save', data),
   load: () => ipcRenderer.invoke('state-backup-load'),
 });
+
+// alert()/confirm() replacements (shell.html swaps them in). Synchronous on
+// purpose, like the originals: core/ code reads confirm()'s answer inline.
+contextBridge.exposeInMainWorld('dialogAPI', {
+  alert: (message) => {
+    ipcRenderer.sendSync('dialog-sync', { kind: 'alert', message: String(message ?? '') });
+  },
+  confirm: (message) =>
+    ipcRenderer.sendSync('dialog-sync', { kind: 'confirm', message: String(message ?? '') }) === true,
+});
