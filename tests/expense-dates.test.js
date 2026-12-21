@@ -54,3 +54,20 @@ test("a day-first date (21.12.2026) is read as that day, not today", () => {
   assert.equal(device().call("expenseDateToISO", "21.12.2026"), "2026-12-21");
   assert.equal(device().call("expenseDateToISO", "12/1/2026"), "2026-12-01");
 });
+
+// Found on the owner's PC (2026-12-21): Windows set to write the day first
+// (15/12/2026) made the month-first reading produce "2026-15-12".
+test("slash dates follow this device's own day/month order", () => {
+  const h = device();
+  assert.equal(h.call("expenseDayKey", "15/12/2026", "dmy"), "2026-12-15");
+  assert.equal(h.call("expenseDayKey", "1/8/2026", "dmy"), "2026-08-01");
+  assert.equal(h.call("expenseDayKey", "1/8/2026", "mdy"), "2026-01-08");
+  assert.equal(h.call("expenseDayKey", "15-12-2026", "dmy"), "2026-12-15");
+  assert.equal(h.call("expenseDayKey", "2026/12/15", "ymd"), "2026-12-15");
+  assert.equal(h.call("expenseDayKey", "15\u200f/12\u200f/2026", "dmy"), "2026-12-15");
+  // An order that gives an impossible date falls back to the other one.
+  assert.equal(h.call("expenseDayKey", "15/12/2026", "mdy"), "2026-12-15");
+  // Never an impossible date.
+  assert.equal(h.call("expenseDayKey", "31/31/2026", "dmy"), null);
+  assert.equal(h.call("expenseDayKey", "2026-15-12"), null);
+});

@@ -131,16 +131,56 @@ function localDayKey(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-// "M/D/YYYY", "D.M.YYYY" or "YYYY-MM-DD..." -> "YYYY-MM-DD", else null.
-function expenseDayKey(value) {
-  const s = String(value || "").trim();
-  let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (m) return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
-  m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
-  if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
-  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-  return null;
+// The order this device's toLocaleDateString() writes day, month and
+// year in, e.g. "mdy" (en-US 12/15/2026), "dmy" (en-GB 15/12/2026, de-DE
+// 15.12.2026), "ymd". expenses[].date is written by this same device's
+// toLocaleDateString() (pulled rows are re-formatted locally too), so this
+// is the order to read "/" dates in. A fixed month-first reading turned
+// 15/12/2026 into the impossible "2026-15-12" on a day-first Windows.
+let _localeDateOrder = null;
+function localeDateOrder() {
+  if (_localeDateOrder) return _localeDateOrder;
+  let order = "mdy";
+  try {
+    const parts = new Intl.DateTimeFormat().formatToParts(new Date(2026, 11, 15));
+    const found = parts
+      .filter((p) => p.type === "day" || p.type === "month" || p.type === "year")
+      .map((p) => p.type[0])
+      .join("");
+    if (found.length === 3) order = found;
+  } catch (e) {}
+  _localeDateOrder = order;
+  return order;
+}
+
+function validDayKey(y, mo, d) {
+  if (!(y >= 1000 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+// A stored expense/log date ("12/15/2026", "15/12/2026", "15.12.2026",
+// "2026-12-15...") -> "YYYY-MM-DD", read in this device's own order
+// (`order` is only passed by tests). If that order gives an impossible
+// date, the other day/month order is tried. null when nothing fits.
+function expenseDayKey(value, order) {
+  // Bidi marks: Arabic locales write "15\u200f/12\u200f/2026".
+  const s = String(value || "").replace(/[\u200e\u200f\u061c]/g, "").trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return validDayKey(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = s.match(/^(\d{1,4})[\/.\-](\d{1,2})[\/.\-](\d{1,4})\.?$/);
+  if (!m) return null;
+  const nums = [Number(m[1]), Number(m[2]), Number(m[3])];
+  let ord = order || localeDateOrder();
+  if (m[1].length === 4) ord = "ymd";
+  else if (m[3].length !== 4) return null;
+  else if (ord[0] === "y") ord = s.includes(".") ? "dmy" : "mdy";
+  const pick = (o) => ({ y: nums[o.indexOf("y")], mo: nums[o.indexOf("m")], d: nums[o.indexOf("d")] });
+  const a = pick(ord);
+  const swapped = ord.replace("m", "x").replace("d", "m").replace("x", "d");
+  const b = pick(swapped);
+  return validDayKey(a.y, a.mo, a.d) || validDayKey(b.y, b.mo, b.d);
 }
 
 // A server `date` ("YYYY-MM-DD") as a local Date at midnight of that day.

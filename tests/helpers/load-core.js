@@ -172,6 +172,13 @@ function loadCore(opts = {}) {
     ctx,
   );
 
+  // Like TZ above: expense/log date strings are read in this device's own
+  // day/month order (localeDateOrder(), core/sync.js), which follows the
+  // machine's locale. Fixtures are written month-first, so pin that; a
+  // day-first Windows otherwise fails them. Tests of other orders pass
+  // `order` to expenseDayKey() explicitly.
+  vm.runInContext(`if (typeof _localeDateOrder !== "undefined") _localeDateOrder = "mdy";`, ctx);
+
   // No sync cycles: they'd try the network and start timers.
   ctx.scheduleSync = () => {};
   ctx.renderUI = () => {};
