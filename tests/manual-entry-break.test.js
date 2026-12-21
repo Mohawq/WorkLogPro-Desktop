@@ -1,6 +1,5 @@
-// Manual entry: a break as long as the shift used to save silently as a
-// 0-hour log (2026-12-16: 09:16-11:30 with a 173-minute break ended up on
-// invoice #20 as 0h). Now the form refuses it with an error under the field.
+// Manual entry: only a negative break is refused. A break longer than the
+// shift is allowed on purpose (the owner's call, 2026-12-21) and saves as 0h.
 "use strict";
 
 const test = require("node:test");
@@ -28,11 +27,14 @@ function submit({ start = "09:16", end = "11:30", breakMins }) {
   return { logs: h.get("logs"), invalid: attrs["aria-invalid"] };
 }
 
-test("a break as long as the shift is refused with an inline error (the 16/12 173-minute break)", () => {
-  const r = submit({ breakMins: 173 });
-  assert.equal(r.logs.length, 0);
-  assert.equal(r.invalid, "true");
-  assert.equal(submit({ breakMins: 134 }).logs.length, 0); // exactly the shift length
+test("a break as long as or longer than the shift is allowed and saves as 0 hours", () => {
+  for (const breakMins of [134, 173]) {
+    const r = submit({ breakMins });
+    assert.equal(r.logs.length, 1);
+    assert.equal(r.logs[0].breakMs, breakMins * 60000);
+    assert.equal(r.logs[0].netDurationMs, 0);
+    assert.equal(r.invalid, "false");
+  }
 });
 
 test("a negative break is refused", () => {
