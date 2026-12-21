@@ -176,7 +176,13 @@ async function getReceiptDataUrl(exp) {
 let _receiptMigrationRunning = null;
 function migrateReceiptsToIndexedDB() {
   if (_receiptMigrationRunning) return _receiptMigrationRunning;
-  _receiptMigrationRunning = (async () => {
+  // The flag is cleared by the .finally() below, never inside the async
+  // body: with nothing to move the body finishes synchronously, so a
+  // reset in there ran BEFORE this assignment and the flag stayed set
+  // forever. Every later call (e.g. after restoring a backup) then got
+  // the old "0 moved" result and restored receipts stayed in
+  // localStorage, never uploaded, until the next launch (fixed 2026-12-21).
+  const run = (async () => {
     let moved = 0;
     try {
       const todo = expenses.filter((e) => e && e.fileData).map((e) => e.id);
@@ -222,8 +228,8 @@ function migrateReceiptsToIndexedDB() {
           break;
         }
       }
-    } finally {
-      _receiptMigrationRunning = null;
+    } catch (err) {
+      console.error("WorkLog Pro: receipt move failed:", err);
     }
     if (moved > 0) {
       console.info(`WorkLog Pro: moved ${moved} receipt(s) to IndexedDB.`);
@@ -236,7 +242,11 @@ function migrateReceiptsToIndexedDB() {
     }
     return moved;
   })();
-  return _receiptMigrationRunning;
+  _receiptMigrationRunning = run;
+  run.finally(() => {
+    if (_receiptMigrationRunning === run) _receiptMigrationRunning = null;
+  });
+  return run;
 }
 
 // Asks the browser not to evict this origin's storage under pressure.

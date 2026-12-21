@@ -150,9 +150,7 @@
             setFieldError(invNumberInput, clash ? invoiceNumberClashMessage(invNumberInput.value, clash) : "", null, { keepOnInput: true });
           });
         }
-        document.getElementById("invDateIssued").value = new Date()
-          .toISOString()
-          .split("T")[0];
+        document.getElementById("invDateIssued").value = localDateInputValue(new Date()); // local day, not UTC
         document.getElementById("invRangeStart").value = "";
         document.getElementById("invRangeEnd").value = "";
         document.getElementById("invRecordsPicker").classList.add("hidden");
@@ -370,11 +368,15 @@
         });
 
         // expense.date is a locale-formatted string (no ISO field exists on
-        // expense records), so this relies on it being parseable the same
-        // way the rest of the app already assumes (see consolidateDailyLogs).
+        // expense records). invoiceDayKey() (core/ui.js) normalizes
+        // "11/21/2026", "21.11.2026" and "2026-11-21"; new Date() alone
+        // can't read "21.11.2026", which left such expenses out entirely.
         const matchingExpenses = expenses.filter((exp) => {
           if (exp.projectId !== activeProjectId) return false;
-          const t = new Date(exp.date).getTime();
+          const key = invoiceDayKey(exp.date);
+          const t = /^\d{4}-\d{2}-\d{2}$/.test(key)
+            ? new Date(`${key}T12:00:00`).getTime()
+            : new Date(exp.date).getTime();
           return !isNaN(t) && t >= rangeStart && t <= rangeEnd;
         });
 
@@ -677,7 +679,7 @@
             .value.trim(),
           dateIssued:
             document.getElementById("invDateIssued").value ||
-            new Date().toISOString().split("T")[0],
+            localDateInputValue(new Date()),
           language: "en",
           workItems,
           expenseItems,
@@ -1007,7 +1009,7 @@
 
             return `
               <tr>
-                <td class="px-2 py-1.5"><input type="text" value="${escapeHtml(item.description)}" oninput="updateExpenseItem('${item.id}','description',this.value)" class="w-full text-xs border border-slate-200 rounded-lg px-2 py-1" /></td>
+                <td class="px-2 py-1.5"><input type="text" value="${escapeHtml(item.description)}" placeholder="Item name" data-expense-desc="${item.id}" oninput="updateExpenseItem('${item.id}','description',this.value)" class="w-full text-xs border border-slate-200 rounded-lg px-2 py-1" /></td>
                 <td class="px-2 py-1.5">${amountCell}</td>
                 <td class="px-2 py-1.5 text-right"><button type="button" onclick="removeExpenseItem('${item.id}')" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-xmark"></i></button></td>
               </tr>`;
@@ -1083,10 +1085,16 @@
         invoiceDraft.expenseItems.push({
           id: generateId(),
           sourceExpenseId: null,
-          description: "New line item",
+          // Empty, with a placeholder, so the name can be typed straight
+          // away (it used to start as "New line item" text that had to be
+          // deleted first). The new row's name field gets the focus.
+          description: "",
           amount: 0,
         });
         renderInvoiceEditor();
+        const added = invoiceDraft.expenseItems[invoiceDraft.expenseItems.length - 1];
+        const nameInput = document.querySelector(`[data-expense-desc="${added.id}"]`);
+        if (nameInput) nameInput.focus();
       }
 
       function updateInvoiceDiscount(value) {
@@ -1392,7 +1400,7 @@
 
   <div class="totals">
     <div class="row"><span>${escapeHtmlForInvoice(t.subtotal)}</span><span>$${(invoiceData.laborSubtotal + invoiceData.expensesSubtotal).toFixed(2)}</span></div>
-    <div class="row"><span>${escapeHtmlForInvoice(t.discount)}</span><span>-$${invoiceData.discount.toFixed(2)}</span></div>
+    ${invoiceData.discount ? `<div class="row"><span>${escapeHtmlForInvoice(t.discount)}</span><span>-$${invoiceData.discount.toFixed(2)}</span></div>` : ""}
     <div class="row grand"><span>${escapeHtmlForInvoice(t.total)}</span><span>$${invoiceData.total.toFixed(2)}</span></div>
   </div>
 
@@ -1714,7 +1722,7 @@
                 <button onclick="reopenInvoice(${inv.id})" class="text-slate-400 hover:text-indigo-600 transition px-2 py-1" title="Reopen Invoice">
                   <i class="fa-solid fa-arrow-up-right-from-square"></i>
                 </button>
-                <button onclick="deleteInvoice(${inv.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Invoice">
+                <button onclick="confirmDeleteInvoice(${inv.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Invoice">
                   <i class="fa-solid fa-trash-can"></i>
                 </button>
               </div>
@@ -1790,6 +1798,22 @@
         };
 
         openInvoicePreview();
+      }
+
+      // The Invoice History trash button. Like confirmDeleteLog()/
+      // confirmDeleteExpense(): names the invoice before deleting it (it
+      // used to delete a sent, even paid, invoice on one click).
+      // deleteInvoice() itself stays unconfirmed for internal callers.
+      function confirmDeleteInvoice(id) {
+        const inv = invoices.find((i) => i.id === id);
+        if (!inv) return;
+        const total = (Number(inv.total) || 0).toFixed(2);
+        const status = inv.paid ? "paid" : "not paid yet";
+        const ok = confirm(
+          `Delete invoice #${inv.invoiceNumber}${inv.dateIssued ? ` (${inv.dateIssued})` : ""}?\n\n` +
+            `Total $${total}, ${status}. Its shifts and expenses count as not invoiced again. This cannot be undone.`,
+        );
+        if (ok) deleteInvoice(id);
       }
 
       function deleteInvoice(id) {
