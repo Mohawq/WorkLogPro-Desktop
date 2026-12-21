@@ -11,6 +11,18 @@
   },
   "build": {
     "appId": "com.worklogpro.app",
+    "files": [
+      "**/*",
+      "!WorkLogPro_Backup_*.json",
+      "!**/wt_state*.json",
+      "!tests/**",
+      "!cloudflare/**",
+      "!migrations/**",
+      "!docs/**",
+      "!graphify-out/**",
+      "!.claude/**",
+      "!dist/**"
+    ],
     "win": {
       "icon": "icon.png"
     }

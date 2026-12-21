@@ -52,7 +52,7 @@
 // v27: automatic wt_state backup copy (state-backup.js, storage.js, ui.js).
 // v28: receipts sync through R2 (sync.js, receipt-store.js, ui.js,
 // backend-cloudflare.js, backend-supabase.js).
-const CACHE_NAME = "worklogpro-shell-v28";
+const CACHE_NAME = "worklogpro-shell-v31";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.

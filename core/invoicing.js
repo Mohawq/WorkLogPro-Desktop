@@ -1638,6 +1638,38 @@
       // Scoped to the active project, same as the shift/expense tables —
       // otherwise switching projects would still show another client's
       // invoice history, which defeats the point of separating them.
+      // Invoice History order: newest issue date first, then the higher
+      // invoice number, then the newer createdAt. The invoices[] array
+      // itself is in arrival order (a pulled invoice is unshift()ed, a
+      // renumbered one keeps its old slot), so rendering it as-is put
+      // e.g. #10 (2026-09-02) above #20 after #10 was edited on another
+      // device. Display-only: invoices[] is never reordered.
+      function invoiceDateSortKey(inv) {
+        const raw = String(inv.dateIssued || "").trim();
+        const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (iso) return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+        const parsed = raw ? new Date(raw).getTime() : NaN;
+        if (Number.isFinite(parsed)) return parsed;
+        return invoiceCreatedMs(inv);
+      }
+
+      // Unlike getMsTimestamp(), a missing/unparseable value is 0, not "now".
+      function invoiceCreatedMs(inv) {
+        const v = inv.createdAt;
+        const ms = typeof v === "number" ? v : v ? new Date(v).getTime() : NaN;
+        return Number.isFinite(ms) ? ms : 0;
+      }
+
+      function compareInvoicesNewestFirst(a, b) {
+        const byDate = invoiceDateSortKey(b) - invoiceDateSortKey(a);
+        if (byDate !== 0) return byDate;
+        const na = parseFloat(a.invoiceNumber);
+        const nb = parseFloat(b.invoiceNumber);
+        const byNumber = (Number.isFinite(nb) ? nb : -Infinity) - (Number.isFinite(na) ? na : -Infinity);
+        if (byNumber !== 0 && !Number.isNaN(byNumber)) return byNumber;
+        return invoiceCreatedMs(b) - invoiceCreatedMs(a);
+      }
+
       function renderInvoiceHistory() {
         const tbody = document.getElementById("invoiceHistoryBody");
         const emptyState = document.getElementById("emptyInvoiceState");
@@ -1650,7 +1682,7 @@
         // not-yet-sent draft — see handleCreateInvoiceSubmit()) is hidden.
         const activeInvoices = invoices.filter(
           (inv) => inv.projectId === activeProjectId && inv.exported !== false,
-        );
+        ).sort(compareInvoicesNewestFirst);
 
         tbody.innerHTML = "";
 
