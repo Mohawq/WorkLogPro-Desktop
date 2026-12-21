@@ -266,6 +266,7 @@
       }
 
       function clearManualEntryError() {
+        setFieldError(document.getElementById("mBreak"), "");
         const el = document.getElementById("mDateTimeError");
         if (!el) return;
         el.textContent = "";
@@ -337,6 +338,7 @@
       function handleManualSubmit(e) {
         e.preventDefault();
         clearManualEntryError();
+        const breakInput = document.getElementById("mBreak");
 
         const startDateVal = document.getElementById("mStartDate").value;
         const startTimeVal = document.getElementById("mStartTime").value;
@@ -370,6 +372,24 @@
         }
 
         const grossMs = endMs - startMs;
+
+        // A break as long as the whole shift (or negative) is a typo, not a
+        // real entry: it used to be saved silently as 0 hours (2026-12-16:
+        // 09:16-11:30 with a 173-minute break, billed as 0h on invoice #20).
+        const breakMinsTyped = parseInt(breakInput && breakInput.value);
+        if (Number.isFinite(breakMinsTyped) && breakMinsTyped < 0) {
+          setFieldError(breakInput, "Break can't be negative.");
+          return;
+        }
+        if (breakMins * 60 * 1000 >= grossMs) {
+          const shiftMins = Math.round(grossMs / 60000);
+          setFieldError(
+            breakInput,
+            `Break (${breakMins} min) must be shorter than the shift (${shiftMins} min).`,
+          );
+          return;
+        }
+
         if (grossMs > LONG_SHIFT_WARNING_MS) {
           const hours = (grossMs / (1000 * 60 * 60)).toFixed(1);
           if (
