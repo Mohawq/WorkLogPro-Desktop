@@ -273,6 +273,113 @@
         el.classList.add("hidden");
       }
 
+      // ---- Manual entry form: work time + live summary (2026-12-21) ----
+      // Break stays the stored value; "Work Time" is the same thing seen
+      // the other way round (span - break). Editing Work recomputes Break,
+      // editing start/end/break recomputes Work, and #mSummary shows the
+      // result before saving. Reason: changing the end time of a shift
+      // (forgot to clock out) left the old break in place, so a 16/12
+      // shift saved as 134 min with a 173-min break = 0 hours.
+
+      // yyyy-mm-dd in LOCAL time (toISOString() gives the UTC date, which
+      // is the previous day for a shift that started just after midnight).
+      function localDateInputValue(d) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      }
+
+      function formatMinutesHM(mins) {
+        const m = Math.max(0, Math.round(mins));
+        return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+      }
+
+      function getManualEntrySpanMs() {
+        const sd = document.getElementById("mStartDate").value;
+        const st = document.getElementById("mStartTime").value;
+        const ed = document.getElementById("mEndDate").value;
+        const et = document.getElementById("mEndTime").value;
+        if (!sd || !st || !ed || !et) return null;
+        const start = new Date(`${sd}T${st}:00`).getTime();
+        const end = new Date(`${ed}T${et}:00`).getTime();
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+        return end - start;
+      }
+
+      function wireManualEntryForm() {
+        const ids = ["mStartDate", "mStartTime", "mEndDate", "mEndTime", "mBreak", "mRate"];
+        ids.forEach((id) => {
+          const el = document.getElementById(id);
+          if (el && !el.dataset.summaryWired) {
+            el.dataset.summaryWired = "1";
+            el.addEventListener("input", () => updateManualEntrySummary());
+          }
+        });
+        const work = document.getElementById("mWork");
+        if (work && !work.dataset.summaryWired) {
+          work.dataset.summaryWired = "1";
+          work.addEventListener("input", () => updateManualEntrySummary("work"));
+        }
+      }
+
+      // source "work": the user typed Work Time, so Break = span - work.
+      // Otherwise Work Time is recomputed from span - break.
+      function updateManualEntrySummary(source) {
+        const breakInput = document.getElementById("mBreak");
+        const workInput = document.getElementById("mWork");
+        const summary = document.getElementById("mSummary");
+        const spanMs = getManualEntrySpanMs();
+        const spanMins = spanMs === null ? null : Math.round(spanMs / 60000);
+        if (workInput) setFieldError(workInput, "");
+
+        if (source === "work" && workInput && spanMins !== null) {
+          const work = parseInt(workInput.value);
+          if (Number.isFinite(work)) {
+            if (work < 0) {
+              setFieldError(workInput, "Work time can't be negative.");
+            } else if (work > spanMins) {
+              setFieldError(
+                workInput,
+                `Work can't be longer than the shift (${formatMinutesHM(spanMins)}). Move the start or end time instead.`,
+              );
+            } else {
+              breakInput.value = spanMins - work;
+              setFieldError(breakInput, "");
+            }
+          }
+        }
+
+        const breakMins = parseInt(breakInput.value) || 0;
+        const workMins = spanMins === null ? null : Math.max(0, spanMins - breakMins);
+        if (workInput && source !== "work") {
+          workInput.value = workMins === null ? "" : String(workMins);
+        }
+        if (!summary) return;
+        if (spanMins === null) {
+          summary.textContent = "Set the start and end to see the work time.";
+          summary.classList.remove("text-destructive");
+          return;
+        }
+        const rate = parseFloat(document.getElementById("mRate").value) || getActiveRate();
+        const pay = ((workMins / 60) * rate).toFixed(2);
+        const tooLong = breakMins >= spanMins;
+        summary.textContent = tooLong
+          ? `Shift ${formatMinutesHM(spanMins)} · Break ${formatMinutesHM(breakMins)} — the break covers the whole shift, so there's no work time.`
+          : `Shift ${formatMinutesHM(spanMins)} · Break ${formatMinutesHM(breakMins)} · Work ${formatMinutesHM(workMins)} · $${pay}`;
+        summary.classList.toggle("text-destructive", tooLong);
+      }
+
+      // Another log of the same project whose time range overlaps [start, end).
+      // Both would be summed by consolidateDailyLogs(), counting the overlap
+      // twice (10:30-11:00 added onto a 10:00-11:00 shift = 90 min of work).
+      function findOverlappingLog(projectId, startMs, endMs, excludeId) {
+        return logs.find((l) => {
+          if (l.id === excludeId || l.projectId !== projectId) return false;
+          const s = new Date(l.startTimeISO).getTime();
+          const e = new Date(l.endTimeISO).getTime();
+          if (!Number.isFinite(s) || !Number.isFinite(e)) return false;
+          return startMs < e && s < endMs;
+        });
+      }
+
       function toggleManualEntryModal() {
         const modal = document.getElementById("manualEntryModal");
         const isOpening = modal.classList.contains("hidden");
@@ -285,10 +392,12 @@
           // End date defaults to the same day as start — the common case
           // needs no extra input; the user only changes it for a shift
           // that actually crosses midnight.
-          const todayStr = new Date().toISOString().split("T")[0];
+          const todayStr = localDateInputValue(new Date());
           document.getElementById("mStartDate").value = todayStr;
           document.getElementById("mEndDate").value = todayStr;
           document.getElementById("mRate").value = getActiveRate();
+          wireManualEntryForm();
+          updateManualEntrySummary();
         }
         modal.classList.toggle("hidden");
         modal.classList.toggle("flex");
@@ -305,15 +414,11 @@
         const startObj = new Date(log.startTimeISO);
         const endObj = new Date(log.endTimeISO);
 
-        document.getElementById("mStartDate").value = startObj
-          .toISOString()
-          .split("T")[0];
+        document.getElementById("mStartDate").value = localDateInputValue(startObj);
         document.getElementById("mStartTime").value = startObj
           .toTimeString()
           .substring(0, 5);
-        document.getElementById("mEndDate").value = endObj
-          .toISOString()
-          .split("T")[0];
+        document.getElementById("mEndDate").value = localDateInputValue(endObj);
         document.getElementById("mEndTime").value = endObj
           .toTimeString()
           .substring(0, 5);
@@ -323,6 +428,8 @@
         document.getElementById("mRate").value =
           log.hourlyRate || getActiveRate();
         document.getElementById("mNotes").value = log.notes || "";
+        wireManualEntryForm();
+        updateManualEntrySummary();
 
         const modal = document.getElementById("manualEntryModal");
         modal.classList.remove("hidden");
@@ -386,6 +493,18 @@
           setFieldError(
             breakInput,
             `Break (${breakMins} min) must be shorter than the shift (${shiftMins} min).`,
+          );
+          return;
+        }
+
+        const projectIdForEntry = editingLogId
+          ? (logs.find((l) => l.id === editingLogId) || {}).projectId || activeProjectId
+          : activeProjectId;
+        const overlap = findOverlappingLog(projectIdForEntry, startMs, endMs, editingLogId);
+        if (overlap) {
+          const fmt = (iso) => new Date(iso).toTimeString().substring(0, 5);
+          showManualEntryError(
+            `This overlaps your entry on ${overlap.date} (${fmt(overlap.startTimeISO)}–${fmt(overlap.endTimeISO)}), so that time would be counted twice. To add forgotten work, edit that entry and raise its Work Time instead.`,
           );
           return;
         }

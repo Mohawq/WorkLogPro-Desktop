@@ -142,9 +142,16 @@
           accumulatedBreak += now - getMsTimestamp(currentShift.breakStart);
         }
 
-        document.getElementById("ebBreakMinutes").value = Math.round(
-          accumulatedBreak / (1000 * 60),
-        );
+        const breakInput = document.getElementById("ebBreakMinutes");
+        breakInput.value = Math.round(accumulatedBreak / (1000 * 60));
+        // Remembered so saving only touches the break when it was changed:
+        // moving just the start time must not end a break in progress.
+        breakInput.dataset.initial = breakInput.value;
+        const start = new Date(getMsTimestamp(currentShift.startTime));
+        document.getElementById("ebStartDate").value = localDateInputValue(start);
+        document.getElementById("ebStartTime").value = start.toTimeString().substring(0, 5);
+        setFieldError(document.getElementById("ebStartTime"), "");
+        setFieldError(breakInput, "");
 
         const modal = document.getElementById("editBreakModal");
         modal.classList.remove("hidden");
@@ -164,16 +171,49 @@
           return;
         }
 
-        const minutes = parseInt(
-          document.getElementById("ebBreakMinutes").value,
-        );
+        const breakInput = document.getElementById("ebBreakMinutes");
+        const startTimeInput = document.getElementById("ebStartTime");
+        setFieldError(startTimeInput, "");
+        setFieldError(breakInput, "");
+
+        const minutes = parseInt(breakInput.value);
         if (isNaN(minutes) || minutes < 0) {
-          alert("Enter a valid number of minutes.");
+          setFieldError(breakInput, "Enter a valid number of minutes.");
           return;
         }
 
-        currentShift.totalBreakMs = minutes * 60 * 1000;
-        currentShift.breakStart = null; // Correcting the total implies the break is now over
+        const now = Date.now();
+        const sd = document.getElementById("ebStartDate").value;
+        const st = startTimeInput.value;
+        const oldStart = getMsTimestamp(currentShift.startTime);
+        const typedStart = sd && st ? new Date(`${sd}T${st}:00`).getTime() : NaN;
+        // An untouched start keeps its exact seconds (the inputs show minutes).
+        const unchangedStart =
+          new Date(oldStart).toTimeString().substring(0, 5) === st &&
+          localDateInputValue(new Date(oldStart)) === sd;
+        const newStart = unchangedStart ? oldStart : typedStart;
+        if (!Number.isFinite(newStart) || newStart >= now) {
+          setFieldError(startTimeInput, "The start must be before now.");
+          return;
+        }
+
+        const breakChanged = breakInput.value !== breakInput.dataset.initial;
+        let breakMs = Number(currentShift.totalBreakMs) || 0;
+        if (breakChanged) {
+          breakMs = minutes * 60 * 1000;
+        } else if (currentShift.breakStart) {
+          breakMs += now - getMsTimestamp(currentShift.breakStart);
+        }
+        if (breakMs >= now - newStart) {
+          setFieldError(breakInput, "The break must be shorter than the shift so far.");
+          return;
+        }
+
+        currentShift.startTime = newStart;
+        if (breakChanged) {
+          currentShift.totalBreakMs = minutes * 60 * 1000;
+          currentShift.breakStart = null; // Correcting the total implies the break is now over
+        }
 
         stampAndSync("logs", currentShift);
         saveShift();
