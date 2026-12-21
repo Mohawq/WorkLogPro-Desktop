@@ -261,6 +261,8 @@ The app supports multiple projects/customers (e.g. "Almurooj School" plus others
 
 `platform-electron/main.js` manages window lifecycle, system tray integration, and background minimization (`win.hide()` on window close), and loads `platform-electron/shell.html` (not `index.html`) into the `BrowserWindow`. It also owns the `ipcMain.handle('export-invoice-pdf', ...)` handler described in section E. `platform-electron/preload.js` is the only file exposed to the renderer via `webPreferences.preload`; it exposes exactly one method (`window.invoiceAPI.exportPDF`) through `contextBridge.exposeInMainWorld`, deliberately minimal — no generic IPC passthrough, no Node API surface. `shell.html` then wraps that in `window.platformAdapter` for `core/` to call — see section 4A.
 
+**Native alert/confirm (2026-12-21).** On Windows, after the renderer's own `alert()`/`confirm()` (or the PDF save dialog) closed, text fields could stop taking typing until the window was refocused by hand: an invoice's added line item couldn't be named and its amount only moved with the number arrows. `shell.html` now swaps `window.alert`/`window.confirm` for `window.dialogAPI` (`preload.js`), which calls `dialog.showMessageBoxSync()` in `main.js` over a synchronous IPC (`dialog-sync`) and then gives focus back to the page (`refocusPage()`, also run after PDF export). `core/` still just calls `alert()`/`confirm()`; the web shell is unchanged.
+
 ### J. platform-web/ (PWA Shell)
 
 `platform-web/` is the second shell alongside `platform-electron/` — a PWA that loads the exact same `core/*.js` files and is deployed to Vercel. It is not hypothetical or future work; it exists and is live.
