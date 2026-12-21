@@ -89,6 +89,20 @@ test("an entry overlapping another entry of the project is refused (it would cou
   assert.equal(day[0].netDurationMs, 90 * MIN);
 });
 
+test("an overlap under a minute (seconds the form can't show) is allowed", () => {
+  const { h, el } = setup([
+    {
+      id: 1, syncId: "s1", projectId: "pA", date: "12/16/2026",
+      startTimeISO: "2026-12-16T10:00:00.000Z", endTimeISO: "2026-12-16T11:00:40.000Z",
+      breakMs: 0, netDurationMs: 60 * MIN, hourlyRate: 5,
+    },
+  ]);
+  fillForm(el, { start: "11:00", end: "11:30" });
+  h.call("handleManualSubmit", { preventDefault() {} });
+  assert.equal(h.get("logs").length, 1);
+  assert.equal(h.get("logs")[0].sessionCount, 2);
+});
+
 test("editing an entry doesn't count as overlapping itself", () => {
   const { h, el } = setup([
     {

@@ -376,7 +376,8 @@
           const s = new Date(l.startTimeISO).getTime();
           const e = new Date(l.endTimeISO).getTime();
           if (!Number.isFinite(s) || !Number.isFinite(e)) return false;
-          return startMs < e && s < endMs;
+          // Under a minute is just rounding (the form has no seconds).
+          return Math.min(endMs, e) - Math.max(startMs, s) >= 60000;
         });
       }
 
