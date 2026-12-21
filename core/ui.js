@@ -99,7 +99,7 @@
         renderUI();
 
         // Set default dates in inputs
-        const today = new Date().toISOString().split("T")[0];
+        const today = localDateInputValue(new Date()); // local day, not UTC
         document.getElementById("mStartDate").value = today;
         document.getElementById("mEndDate").value = today;
         document.getElementById("eDate").value = today;

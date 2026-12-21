@@ -146,3 +146,21 @@ test("a remote delete also discards this device's receipt file", () => {
   assert.equal(h.get("expenses").length, 0);
   assert.deepEqual(discarded, ["rid-1"]);
 });
+
+// Found by the 2026-12-21 full app test: a migration run with nothing to
+// move finished synchronously and left its "running" flag set forever, so
+// the run after restoring a backup returned "0 moved" without looking.
+// Restored receipts stayed in localStorage (and weren't uploaded) until
+// the next launch.
+test("migration after an empty run (startup) still moves restored receipts", async () => {
+  const h = boot(v7());
+  const pending = h.get("expenses").filter((e) => e.fileData);
+  // Startup: nothing to move yet.
+  h.set("expenses", []);
+  assert.equal(await h.ctx.migrateReceiptsToIndexedDB(), 0);
+  // A restore brings receipts back as fileData.
+  h.set("expenses", pending);
+  h.ctx.putReceiptVerified = async () => {};
+  assert.equal(await h.ctx.migrateReceiptsToIndexedDB(), 1);
+  assert.equal(stored(h).expenses.some((e) => e.fileData), false);
+});

@@ -111,12 +111,43 @@ function nextLocalNumericId() {
 // covers fixing). Best-effort parse for the server's `date` column, with a
 // same-device round trip being the common case this actually needs to
 // work for.
+//
+// Always the LOCAL calendar day (fixed 2026-12-21). It used toISOString(),
+// i.e. the UTC day: in Berlin "12/15/2026" (local midnight) became
+// "2026-12-14", and the pull side read "2026-12-14" as UTC midnight, so an
+// expense moved one day earlier on every round trip between devices.
+// "21.12.2026" (de-DE) used to fall through to today's date.
 function expenseDateToISO(localeDateStr) {
+  const key = expenseDayKey(localeDateStr);
+  if (key) return key;
   try {
     const parsed = new Date(localeDateStr);
-    if (!isNaN(parsed.getTime())) return parsed.toISOString().split("T")[0];
+    if (!isNaN(parsed.getTime())) return localDayKey(parsed);
   } catch (e) {}
-  return new Date().toISOString().split("T")[0];
+  return localDayKey(new Date());
+}
+
+function localDayKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// "M/D/YYYY", "D.M.YYYY" or "YYYY-MM-DD..." -> "YYYY-MM-DD", else null.
+function expenseDayKey(value) {
+  const s = String(value || "").trim();
+  let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+  if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  return null;
+}
+
+// A server `date` ("YYYY-MM-DD") as a local Date at midnight of that day.
+function serverDayToLocalDate(value) {
+  const key = expenseDayKey(value);
+  if (key) return new Date(`${key}T00:00:00`);
+  return new Date(value);
 }
 
 // ---------------------------------------------------------------------
@@ -564,7 +595,7 @@ function applyExpenseRow(row) {
     id: idx !== -1 ? expenses[idx].id : nextLocalNumericId(),
     syncId: row.id,
     projectId: resolveLocalProjectId(row.project_id),
-    date: new Date(row.expense_date).toLocaleDateString(),
+    date: serverDayToLocalDate(row.expense_date).toLocaleDateString(),
     title: row.description || "",
     amount: Number(row.amount) || 0,
     category: idx !== -1 ? expenses[idx].category : "Other",
