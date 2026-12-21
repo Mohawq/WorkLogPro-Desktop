@@ -854,15 +854,11 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
       // normally come from toLocaleDateString() on the same device (e.g.
       // "11/21/2026"); pulled records and other locales are normalized so
       // "11/21/2026", "21.11.2026" and "2026-11-21" all agree.
+      // Same reading as expenseDayKey() (core/sync.js): this device's own
+      // day/month order, so a day-first Windows reads 15/12/2026 right.
       function invoiceDayKey(value) {
         const s = String(value || "").trim();
-        let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-        if (m) return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
-        m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
-        if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
-        m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-        if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-        return s;
+        return expenseDayKey(s) || s;
       }
 
       // Which invoice (if any) covers each of a project's shifts/expenses.
