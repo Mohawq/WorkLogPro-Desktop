@@ -1975,6 +1975,33 @@
             .register("service-worker.js")
             .catch((err) => console.error("Service worker registration failed:", err));
         });
+
+        // A new version installs in the background, but this page keeps
+        // running the old scripts until it's loaded again. So: look for one
+        // whenever the app comes back to the screen (an iPhone resumes the
+        // app without loading the page), and reload once it's ready. Never
+        // while a form or sheet is open or a field is being typed in: then
+        // it waits for the next time the app comes back. The project picker
+        // doesn't count: with several projects it's open on every launch.
+        let newVersionReady = false;
+        const reloadIfIdle = () => {
+          const busy =
+            document.querySelector(".modal-transition:not(.hidden):not(#projectPickerScreen), #settingsSheet:not(.hidden)") ||
+            document.activeElement.matches("input, textarea, select");
+          if (newVersionReady && !busy) location.reload();
+        };
+        if (navigator.serviceWorker.controller) {
+          navigator.serviceWorker.addEventListener("controllerchange", () => {
+            newVersionReady = true;
+            reloadIfIdle();
+          });
+        }
+        document.addEventListener("visibilitychange", async () => {
+          if (document.visibilityState !== "visible") return;
+          reloadIfIdle();
+          const registration = await navigator.serviceWorker.getRegistration();
+          if (registration) registration.update().catch(() => {}); // offline
+        });
       }
     </script>
   </body>
