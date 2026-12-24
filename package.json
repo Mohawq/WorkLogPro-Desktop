@@ -7,7 +7,8 @@
   "scripts": {
     "start": "electron .",
     "build": "electron-builder --win",
-    "test": "node tests/run.js"
+    "test": "node tests/run.js",
+    "css": "npx --yes tailwindcss@3.4.17 -c styles/tailwind.config.js -i styles/tailwind.input.css -o styles/app.css --minify"
   },
   "build": {
     "appId": "com.worklogpro.app",

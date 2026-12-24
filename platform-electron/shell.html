@@ -4,38 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>WorkLog Pro - Time & Expense Tracker</title>
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Design tokens — see docs/design-tokens.md for the full rationale.
-         Approved palette: primary/secondary/accent/destructive are the
-         only new custom colors; background/foreground/most semantic
-         colors already matched Tailwind's stock slate-50/slate-900/
-         emerald-600/blue-600 exactly, so those keep using the native
-         classes instead of adding redundant aliases. -->
-    <script>
-      tailwind.config = {
-        theme: {
-          extend: {
-            colors: {
-              primary: "#1E3A5F",
-              secondary: "#2563EB",
-              accent: "#059669",
-              destructive: "#DC2626",
-            },
-          },
-        },
-      };
-    </script>
-    <!-- FontAwesome Icons -->
-    <link
-      rel="stylesheet"
-      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
-    />
-    <!-- Public Sans -->
-    <link
-      href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@300;400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <!-- Styling, icons and font are all local (styles/), so the app looks
+         right with no internet. app.css is generated: after changing
+         Tailwind classes run `npm run css`. It's linked after the inline
+         <style> below, the same order the Tailwind CDN script produced. -->
+    <link rel="stylesheet" href="../styles/fontawesome.css" />
     <style>
       body {
         font-family: "Public Sans", sans-serif;
@@ -96,6 +69,7 @@
         }
       }
     </style>
+    <link rel="stylesheet" href="../styles/app.css" />
   </head>
   <body class="bg-slate-50 text-slate-800 min-h-screen pb-12">
     <!-- Top Navigation Header -->
@@ -136,6 +110,19 @@
               Switch
             </button>
           </div>
+
+          <!-- Reports panel button -->
+          <button
+            type="button"
+            id="reportsPanelBtn"
+            onclick="openReportsPanel()"
+            title="Monthly totals across projects, and Excel export"
+            aria-controls="reportsPanel"
+            aria-expanded="false"
+            class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition flex items-center gap-2"
+          >
+            <i class="fa-solid fa-chart-column text-indigo-400"></i> Reports
+          </button>
 
           <!-- Settings panel button (rate, signature, cloud sync, backup) -->
           <button
@@ -433,6 +420,14 @@
               </div>
             </div>
 
+            <!-- Forgotten-timer reminders — core/reminders.js -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+              <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
+                Forgotten Timer
+              </h2>
+              <div id="reminderSettings"></div>
+            </div>
+
             <!-- Cloud Sync (Supabase) — see core/auth.js/core/sync.js. Markup
                  only here; all behavior lives in core/, identical ids to
                  platform-web/index.html's copy of this block. Its own card
@@ -584,6 +579,33 @@
       </aside>
     </div>
 
+    <!-- Reports Panel (desktop shell only; a tab on the phone).
+         core/reports.js renders into #reportsRoot. -->
+    <div
+      id="reportsPanel"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="reportsPanelTitle"
+      onclick="if (event.target === this) closeReportsPanel()"
+      class="hidden modal-transition fixed inset-0 z-40 flex justify-center items-start bg-slate-900/50 p-6 overflow-y-auto"
+    >
+      <div class="w-full max-w-4xl bg-slate-50 rounded-2xl shadow-2xl p-6 space-y-6">
+        <div class="flex items-center justify-between">
+          <h2 id="reportsPanelTitle" class="text-lg font-bold text-slate-800">Reports</h2>
+          <button
+            type="button"
+            id="reportsPanelCloseBtn"
+            onclick="closeReportsPanel()"
+            title="Close"
+            class="w-10 h-10 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
+          >
+            <i class="fa-solid fa-xmark text-xl"></i>
+          </button>
+        </div>
+        <div id="reportsRoot" class="space-y-6"></div>
+      </div>
+    </div>
+
     <!-- Main Container -->
     <main
       class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 grid grid-cols-1 lg:grid-cols-3 gap-8"
@@ -640,6 +662,10 @@
               <i class="fa-solid fa-pen text-xs"></i> Adjust start or break time
             </button>
           </div>
+
+          <!-- Forgotten-timer warning and "Forgot to stop the timer?" —
+               core/reminders.js -->
+          <div id="timerReminder"></div>
 
           <!-- Shift notes (moved here from Shift Settings: used while a
                shift runs, so it stays on screen) -->
@@ -1803,6 +1829,9 @@
     <script src="../core/projects.js"></script>
     <script src="../core/shift-tracking.js"></script>
     <script src="../core/invoicing.js"></script>
+    <script src="../core/xlsx.js"></script>
+    <script src="../core/reports.js"></script>
+    <script src="../core/reminders.js"></script>
     <script src="../core/ui.js"></script>
 
     <!-- Electron platform adapter — the ONLY place platform-specific wiring
@@ -1908,8 +1937,36 @@
         document.getElementById("settingsPanelBtn")?.setAttribute("aria-expanded", "false");
       }
 
+      // Reports panel (desktop shell only), closed the same ways.
+      function openReportsPanel() {
+        const panel = document.getElementById("reportsPanel");
+        if (!panel) return;
+        panel.classList.remove("hidden");
+        document.getElementById("reportsPanelBtn")?.setAttribute("aria-expanded", "true");
+        renderReports();
+        document.getElementById("reportsPanelCloseBtn")?.focus();
+      }
+
+      function closeReportsPanel() {
+        const panel = document.getElementById("reportsPanel");
+        if (!panel) return;
+        panel.classList.add("hidden");
+        document.getElementById("reportsPanelBtn")?.setAttribute("aria-expanded", "false");
+      }
+
+      // Clock actions chosen in the tray menu (main.js).
+      const TRAY_ACTIONS = {
+        "clock-in": () => clockIn(),
+        "start-break": () => startBreak(),
+        "end-break": () => endBreak(),
+        "clock-out": () => clockOut(),
+      };
+      window.trayAPI?.onAction((action) => TRAY_ACTIONS[action]?.());
+
       document.addEventListener("keydown", (e) => {
         if (e.key !== "Escape") return;
+        const reports = document.getElementById("reportsPanel");
+        if (reports && !reports.classList.contains("hidden")) closeReportsPanel();
         const panel = document.getElementById("settingsPanel");
         if (panel && !panel.classList.contains("hidden")) closeSettingsPanel();
       });
@@ -1920,6 +1977,10 @@
         // Automatic wt_state copy in a file in userData (main.js).
         saveStateBackup: (data) => window.stateBackupAPI.save(data),
         loadStateBackup: () => window.stateBackupAPI.load(),
+        // Forgotten-timer notification and the tray's timer state
+        // (core/reminders.js).
+        notify: (message) => window.trayAPI?.notify(message),
+        setTimerStatus: (status) => window.trayAPI?.setTimerStatus(status),
       };
     </script>
   </body>

@@ -9,8 +9,8 @@ check against when adding new markup.
 
 ## Color
 
-Declared via `tailwind.config.theme.extend.colors` (Tailwind Play CDN
-supports a runtime config object — no build step needed):
+Declared via `tailwind.config.theme.extend.colors` in
+`styles/tailwind.config.js` (compiled to `styles/app.css` by `npm run css`):
 
 ```js
 colors: {

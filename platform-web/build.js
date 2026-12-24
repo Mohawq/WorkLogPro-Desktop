@@ -31,6 +31,8 @@ const SOURCE_CORE = path.join(ROOT, "..", "core");
 const DEST_CORE = path.join(ROOT, "core");
 const SOURCE_VENDOR = path.join(ROOT, "..", "vendor");
 const DEST_VENDOR = path.join(ROOT, "vendor");
+const SOURCE_STYLES = path.join(ROOT, "..", "styles");
+const DEST_STYLES = path.join(ROOT, "styles");
 const SOURCE_ICON = path.join(ROOT, "..", "icon.png");
 const DEST_ICON = path.join(ROOT, "icon.png");
 
@@ -79,6 +81,19 @@ if (vendorFiles.length === 0) {
 for (const file of vendorFiles) {
   fs.copyFileSync(path.join(SOURCE_VENDOR, file), path.join(DEST_VENDOR, file));
   console.log(`copied vendor/${file}`);
+}
+
+if (!fs.existsSync(path.join(SOURCE_STYLES, "app.css"))) {
+  fail(`styles/app.css not found in ${SOURCE_STYLES} — run "npm run css" in the repo root`);
+}
+fs.mkdirSync(path.join(DEST_STYLES, "fonts"), { recursive: true });
+for (const file of [
+  "app.css",
+  "fontawesome.css",
+  ...fs.readdirSync(path.join(SOURCE_STYLES, "fonts")).map((f) => `fonts/${f}`),
+]) {
+  fs.copyFileSync(path.join(SOURCE_STYLES, file), path.join(DEST_STYLES, file));
+  console.log(`copied styles/${file}`);
 }
 
 if (!fs.existsSync(SOURCE_ICON)) {

@@ -52,15 +52,27 @@
 // v27: automatic wt_state backup copy (state-backup.js, storage.js, ui.js).
 // v28: receipts sync through R2 (sync.js, receipt-store.js, ui.js,
 // backend-cloudflare.js, backend-supabase.js).
-const CACHE_NAME = "worklogpro-shell-v33";
+// v34: styling, icons and font are local (styles/), the page itself opens
+// offline, and state-backup.js is cached (it was missing). Adds reports.js,
+// xlsx.js and reminders.js.
+const CACHE_NAME = "worklogpro-shell-v34";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
 const SHELL_ASSETS = [
-  "index.html",
+  // "./", not "index.html": the host redirects /index.html to /, and a
+  // redirected response can't answer a page load.
+  "./",
   "manifest.json",
+  "icon.png",
   "pdf-export.js",
   "mobile-nav.js",
+  "state-backup.js",
+  "./styles/app.css",
+  "./styles/fontawesome.css",
+  "./styles/fonts/fa-solid-900.woff2",
+  "./styles/fonts/public-sans-latin-wght-normal.woff2",
+  "./styles/fonts/public-sans-latin-ext-wght-normal.woff2",
   "./vendor/html2canvas-1.4.1.min.js",
   "./vendor/jspdf-4.2.1.umd.min.js",
   "./core/state.js",
@@ -74,6 +86,9 @@ const SHELL_ASSETS = [
   "./core/projects.js",
   "./core/shift-tracking.js",
   "./core/invoicing.js",
+  "./core/xlsx.js",
+  "./core/reports.js",
+  "./core/reminders.js",
   "./core/ui.js",
 ];
 
@@ -101,11 +116,36 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// Cache-first for the app shell files above; everything else (CDN
-// Tailwind/FontAwesome/fonts, any future network calls) just passes through
-// to the network untouched — no offline fallback is attempted for those.
+// The page itself: network first, so a new version shows up as before, but
+// the cached copy answers when there's no connection or it's slower than
+// PAGE_TIMEOUT_MS.
+const PAGE_TIMEOUT_MS = 3000;
+
+async function loadPage(request) {
+  const cached = await caches.match("./");
+  if (!cached) return fetch(request);
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(cached), PAGE_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([fetch(request), timeout]);
+  } catch (err) {
+    return cached;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Cache-first for the app shell files above; everything else (sync calls)
+// passes through to the network untouched.
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+
+  if (event.request.mode === "navigate") {
+    event.respondWith(loadPage(event.request));
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request).then((cached) => {

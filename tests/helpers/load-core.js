@@ -32,6 +32,9 @@ const CORE_FILES = [
   "projects.js",
   "shift-tracking.js",
   "invoicing.js",
+  "xlsx.js",
+  "reports.js",
+  "reminders.js",
   "ui.js",
 ];
 
