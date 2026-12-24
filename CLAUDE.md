@@ -60,6 +60,7 @@ WorkLog Pro Desktop is an Electron-based desktop application for tracking employ
 ```
 WorkLogPro-Desktop/
 ├── core/                    # Platform-agnostic business logic & rendering — shared by every shell
+│   ├── theme.js               # Light/dark/automatic, loaded in <head> — section 4Q
 │   ├── state.js               # wt_state shape, SCHEMA_VERSION (9), migrations, generateId()/generateUUID()/getMsTimestamp()
 │   ├── storage.js              # persistState()/loadStoredData() (still localStorage), backup/restore, stampAndSync()/stampAndSyncSettings()
 │   ├── receipt-store.js         # Expense receipt files in IndexedDB (schema v8+) — see section 4C
@@ -143,7 +144,7 @@ The app is split into a shared `core/` layer (platform-agnostic business logic a
 
 - `main.js` — Electron main process.
 - `preload.js` — IPC bridge, exposes `window.invoiceAPI`.
-- `shell.html` — loads every `core/*.js` file (in dependency order: `state → storage → receipt-store → sync-queue → backend-cloudflare → sync → auth → i18n → projects → shift-tracking → invoicing → xlsx → reports → history → reminders → ui`), holds the app's HTML markup (byte-identical to the old `index.html`'s, plus the Cloud Sync block added under Shift Settings — section 4K), and defines `window.platformAdapter`, which wraps `window.invoiceAPI` calls.
+- `shell.html` — loads every `core/*.js` file (in dependency order: `theme (in <head>) → state → storage → receipt-store → sync-queue → backend-cloudflare → sync → auth → i18n → projects → shift-tracking → invoicing → xlsx → reports → history → reminders → ui`), holds the app's HTML markup (byte-identical to the old `index.html`'s, plus the Cloud Sync block added under Shift Settings — section 4K), and defines `window.platformAdapter`, which wraps `window.invoiceAPI` calls.
 
 This split is what lets `platform-web/` — a PWA that now **exists and is deployed to Vercel** (see section 4J for the full picture) — load the exact same `core/*.js` files, define its own `window.platformAdapter` (backed by `window.open()`+`print()` for PDF export and a service worker for install/offline-shell caching only), and reuse all of the business logic with zero changes to `core/`. Cloud sync (section 4K) is likewise identical on both platforms — it lives entirely in `core/sync.js`/`core/auth.js`, not the adapter, since the Supabase client isn't a platform-specific capability.
 
@@ -288,7 +289,7 @@ The app supports multiple projects/customers (e.g. "Almurooj School" plus others
 
 **Build step** (`platform-web/build.js`, run via `npm run build` inside `platform-web/`, and by Vercel automatically as its build command): copies `../core/*.js` → `platform-web/core/*.js` and `../icon.png` → `platform-web/icon.png`. These copies are gitignored (`platform-web/.gitignore`) — the root `core/` is always the one source of truth; the copies are regenerated on every build and must never be hand-edited.
 
-**Entry point is `index.html`, not `shell.html`**: unlike `platform-electron/shell.html`, this file is named `index.html` because Vercel (like any static host) serves `index.html` automatically at `/` — a file named `shell.html` would need extra routing config to be the default page. `platform-web/index.html` loads `core/*.js` in the same dependency order as `platform-electron/shell.html` (`state → storage → receipt-store → sync-queue → backend-cloudflare → sync → auth → i18n → projects → shift-tracking → invoicing → xlsx → reports → history → reminders → ui`), then `pdf-export.js`, then `mobile-nav.js`, and defines its own `window.platformAdapter`.
+**Entry point is `index.html`, not `shell.html`**: unlike `platform-electron/shell.html`, this file is named `index.html` because Vercel (like any static host) serves `index.html` automatically at `/` — a file named `shell.html` would need extra routing config to be the default page. `platform-web/index.html` loads `core/*.js` in the same dependency order as `platform-electron/shell.html` (`theme (in <head>) → state → storage → receipt-store → sync-queue → backend-cloudflare → sync → auth → i18n → projects → shift-tracking → invoicing → xlsx → reports → history → reminders → ui`), then `pdf-export.js`, then `mobile-nav.js`, and defines its own `window.platformAdapter`.
 
 **`window.platformAdapter.exportPDF`** here is `webExportPDF()` (`platform-web/pdf-export.js`), which picks one of two paths:
 - **Share a real PDF** (`webShareExport()`, 2026-12-17) wherever `navigator.canShare({ files })` is true (iPhone, Android). The popup+print path below doesn't work in an iPhone home-screen app, so invoices couldn't be sent from the phone. The same `generateInvoiceHTML()` output is laid out in an off-screen A4-wide (794px) iframe, drawn by html2canvas and placed page by page into a jsPDF A4 document, then handed to `navigator.share()` (Mail, WhatsApp, Files…). The text is an image, not selectable. Page breaks never cut a table row, totals line or heading (`collectUnbreakableRanges()`/`choosePageBreaks()`). For RTL documents the off-screen copy gets `letter-spacing: 0`, because html2canvas draws letter-spaced text one character at a time and pulls Arabic letters apart. iOS refuses `share()` when it runs too long after the tap, so on `NotAllowedError` a small "Your PDF is ready" sheet offers a Share button (a fresh tap). Closing the share sheet or tapping Cancel returns `{ success: false, error: "canceled" }`, so the invoice isn't marked exported. The libraries are vendored in the root `vendor/` (`html2canvas-1.4.1.min.js`, `jspdf-4.2.1.umd.min.js`, MIT), copied by `build.js`, listed in the service worker's `SHELL_ASSETS`, and loaded on first use only (`loadPdfLibs()`), not by `index.html`.
@@ -465,6 +466,15 @@ module.exports = {
 - The search box is created by `core/` above the table, outside the rows, so rebuilding them doesn't interrupt typing. It's hidden for lists under 6 records.
 - The table bodies now hold heading rows (`tr.history-period`, a `th`, so the phone's `td` label rules skip it). For the number of records read `tbody.dataset.count`, as the desktop badges do, never `children.length`.
 - Test: `tests/history.test.js`.
+
+### Q. Dark Mode (2026-12-24)
+
+`core/theme.js` puts `dark` on `<html>`: Automatic (follows the device, the default), Light or Dark, chosen under Settings → Appearance (`#themeSettings`). Kept per device in localStorage `wt_ui_theme` (not a `wt_state` field, never synced). It loads in `<head>` so a dark app doesn't flash white.
+
+- **Markup doesn't use `dark:` classes.** `styles/tailwind.config.js` turns the shades that must change into CSS variables, split by use (`--bg-*`, `--text-*`, `--line-*`), and `styles/tailwind.input.css` gives each a light and a dark value. The light values are Tailwind's own.
+- Shades not listed there look the same in both themes, on purpose: `bg-slate-700/800/900` and `text-slate-200/300` belong to the header and overlays, which are always dark. Before using a new light shade (e.g. `bg-purple-50`), add it to the config and to both blocks.
+- `bg-paper` is white in both themes: the invoice preview and the signature. Invoice documents have their own styles and are never dark.
+- Test: `tests/theme.test.js`.
 
 ## 5. Rules for Claude Code
 

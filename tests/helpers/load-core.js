@@ -23,6 +23,7 @@ process.env.TZ = "UTC";
 
 const CORE_DIR = path.join(__dirname, "..", "..", "core");
 const CORE_FILES = [
+  "theme.js",
   "state.js",
   "storage.js",
   "receipt-store.js",

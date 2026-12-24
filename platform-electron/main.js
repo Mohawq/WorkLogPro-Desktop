@@ -1,5 +1,5 @@
 /* STREAMING_CHUNK:Defining Electron main process window management */
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, crashReporter, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, crashReporter, Notification, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -83,6 +83,8 @@ height: 800,
 minWidth: 800,
 minHeight: 600,
 icon: path.join(__dirname, '..', 'icon.png'),
+// Shown until the page has loaded; slate-50 in styles/tailwind.input.css.
+backgroundColor: nativeTheme.shouldUseDarkColors ? '#0B1220' : '#F8FAFC',
 webPreferences: {
 nodeIntegration: false,
 contextIsolation: true,
