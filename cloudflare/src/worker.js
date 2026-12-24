@@ -20,6 +20,8 @@
 //   POST /v1/invoice-number       -> { number }
 //   PUT  /v1/receipts/:id         raw file bytes -> { ok, size } (receipts.js)
 //   GET  /v1/receipts/:id         -> the raw file, or 404 kind "not-found"
+//   GET  /v1/push/key           -> { key }  (phone notifications, push.js)
+//   POST /v1/push/subscribe|unsubscribe|mute|test -> { ok }
 //   GET  /v1/health               -> { ok }   (no auth; for deploy checks)
 //   GET  /v1/realtime             WebSocket upgrade, token as subprotocol
 //                                 (see realtime.js)
@@ -29,6 +31,7 @@
 import { CORS_HEADERS, HttpError, errorResponse, json, nowMs, readJson } from "./http.js";
 import * as auth from "./auth.js";
 import * as data from "./data.js";
+import * as push from "./push.js";
 import * as realtime from "./realtime.js";
 import * as receipts from "./receipts.js";
 
@@ -65,7 +68,8 @@ async function route(request, env, ctx) {
     throw new HttpError(404, "other", "Not found");
   }
 
-  const { userId } = await auth.authenticate(request, env);
+  const session = await auth.authenticate(request, env);
+  const { userId } = session;
 
   if (a === "rows" && b && !c && method === "POST") {
     data.requireTable(b);
@@ -108,6 +112,15 @@ async function route(request, env, ctx) {
   if (a === "invoice-number" && method === "POST") {
     return { number: await data.nextInvoiceNumber(env, userId) };
   }
+  if (a === "push" && b === "key" && method === "GET") {
+    return { key: await push.publicKey(env) };
+  }
+  if (a === "push" && method === "POST") {
+    if (b === "subscribe") return push.subscribe(env, session, await readJson(request));
+    if (b === "unsubscribe") return push.unsubscribe(env, userId, await readJson(request));
+    if (b === "mute") return push.mute(env, userId, await readJson(request));
+    if (b === "test") return push.sendTest(env, userId, await readJson(request));
+  }
   throw new HttpError(404, "other", "Not found");
 }
 
@@ -132,12 +145,17 @@ export async function handleFetch(request, env, ctx) {
 export async function handleScheduled(env, now = nowMs(env)) {
   const purged = await data.purgeDeleted(env, now);
   await env.DB.batch(auth.authCleanupStatements(env, now));
+  await push.cleanup(env);
   return purged;
 }
+
+// Must match the daily entry in wrangler.toml; the other one is the timer check.
+const DAILY_CRON = "15 3 * * *";
 
 export default {
   fetch: (request, env, ctx) => handleFetch(request, env, ctx),
   scheduled: (event, env, ctx) => {
-    ctx.waitUntil(handleScheduled(env, event.scheduledTime || Date.now()));
+    const now = event.scheduledTime || Date.now();
+    ctx.waitUntil(event.cron === DAILY_CRON ? handleScheduled(env, now) : push.sendDueReminders(env, now));
   },
 };

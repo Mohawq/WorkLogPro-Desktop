@@ -55,7 +55,8 @@
 // v34: styling, icons and font are local (styles/), the page itself opens
 // offline, and state-backup.js is cached (it was missing). Adds reports.js,
 // xlsx.js and reminders.js.
-const CACHE_NAME = "worklogpro-shell-v34";
+// v35: phone notifications (push.js, reminders.js, backend-cloudflare.js).
+const CACHE_NAME = "worklogpro-shell-v35";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
@@ -68,6 +69,7 @@ const SHELL_ASSETS = [
   "pdf-export.js",
   "mobile-nav.js",
   "state-backup.js",
+  "push.js",
   "./styles/app.css",
   "./styles/fontawesome.css",
   "./styles/fonts/fa-solid-900.woff2",
@@ -152,5 +154,42 @@ self.addEventListener("fetch", (event) => {
       if (cached) return cached;
       return fetch(event.request);
     }),
+  );
+});
+
+// Forgotten-timer notification from the server (cloudflare/src/push.js):
+// { kind: "break" | "shift" | "test", sinceMs, key }. The text is written
+// here so the time is in this phone's time zone. iPhone requires every push
+// to show a notification, so an unreadable one still shows something.
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data.json();
+  } catch (e) {}
+  const since = new Date(message.sinceMs);
+  const time = since.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const today = since.toDateString() === new Date().toDateString();
+  const when = today ? time : `${since.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+  const [title, body] = {
+    break: ["Still on break?", `You've been on break since ${when}.`],
+    shift: ["Still working?", `Your shift has been running since ${when}.`],
+    test: ["WorkLog Pro", "Notifications work on this device."],
+  }[message.kind] || ["WorkLog Pro", "Check your timer."];
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: "icon.png",
+      tag: message.key || "worklogpro",
+      renotify: true,
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((open) => (open.length ? open[0].focus() : self.clients.openWindow("./"))),
   );
 });

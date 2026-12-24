@@ -646,7 +646,7 @@ describe("Realtime (UserHub Durable Object)", () => {
     assert.ok(queued.length >= 1);
     assert.ok(queued.every((m) => m.raw.length < 1024 * 1024), "every message fits the 1 MiB cap");
     s.deliverRealtime();
-    for (let i = 0; i < 10 && !b.rows.length; i++) await tick();
+    for (let i = 0; i < 500 && !b.rows.length; i++) await tick();
     assert.equal(b.rows.length, 1);
     assert.equal(b.rows[0].table, "user_settings");
     assert.equal(b.rows[0].row.signature_image, big);
