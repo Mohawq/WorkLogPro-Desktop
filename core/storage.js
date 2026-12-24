@@ -773,6 +773,11 @@
               migrateV7ToV8();
             }
 
+            // v8 -> v9: invoice due date + payment details (see migrateV8ToV9()).
+            if (storedVersion < 9) {
+              migrateV8ToV9();
+            }
+
             if (storedVersion < SCHEMA_VERSION) {
               persistState();
             }

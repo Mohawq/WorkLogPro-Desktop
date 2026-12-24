@@ -4,7 +4,7 @@
 // I/O (that's storage.js), no window.platformAdapter use.
 
       // State Variables
-      const SCHEMA_VERSION = 8; // v8 moves receipts to IndexedDB (expenses[].receiptId) — see migrateV7ToV8()
+      const SCHEMA_VERSION = 9; // v9 adds invoices[].dueDate/paymentDetails — see migrateV8ToV9()
       const STORAGE_KEY = "wt_state";
       // Whether the user has made a first-run choice (sign in, or
       // explicitly "Continue without an account") on the sign-in-or-skip
@@ -288,6 +288,17 @@
           const { fileData, ...rest } = pd.record;
           return { ...pd, record: rest };
         });
+      }
+
+      // v8 -> v9: when an invoice is due and how to pay it. null means "never
+      // set": existing invoices get no due date, so none turns overdue on a
+      // date the client was never told. "" means the user left it empty.
+      function migrateV8ToV9() {
+        invoices = invoices.map((inv) => ({
+          ...inv,
+          dueDate: inv.dueDate ?? null,
+          paymentDetails: inv.paymentDetails ?? null,
+        }));
       }
 
       // One-time upgrade path for data written before STORAGE_KEY existed (four

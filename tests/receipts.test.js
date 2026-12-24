@@ -43,7 +43,7 @@ const stored = (h) => JSON.parse(h.localStorage.getItem("wt_state"));
 test("v7 -> v8 load: receiptId added, fileData LEFT in place (moved later, async)", () => {
   const h = boot(v7());
   const s = stored(h);
-  assert.equal(s.schemaVersion, 8);
+  assert.equal(s.schemaVersion, h.get("SCHEMA_VERSION"));
   const [e1, e2] = s.expenses;
   assert.equal(e1.fileData, PNG, "never dropped by the synchronous load step");
   assert.equal(e1.receiptId, null);

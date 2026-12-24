@@ -370,5 +370,14 @@ function initReminders() {
   if (window.backend && window.backend.push) window.backend.auth.onChange(() => refreshPhoneAlerts());
   renderReminderSettings();
   checkTimer();
-  setInterval(() => checkTimer(), REMINDER_CHECK_MS);
+  let today = localDateInputValue(new Date());
+  setInterval(() => {
+    checkTimer();
+    // An invoice can turn overdue overnight while the app stays open.
+    const day = localDateInputValue(new Date());
+    if (day === today) return;
+    today = day;
+    renderInvoiceHistory();
+    renderReports();
+  }, REMINDER_CHECK_MS);
 }

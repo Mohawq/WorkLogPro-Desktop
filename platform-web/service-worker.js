@@ -56,7 +56,8 @@
 // offline, and state-backup.js is cached (it was missing). Adds reports.js,
 // xlsx.js and reminders.js.
 // v35: phone notifications (push.js, reminders.js, backend-cloudflare.js).
-const CACHE_NAME = "worklogpro-shell-v35";
+// v36: invoice due dates and payment details.
+const CACHE_NAME = "worklogpro-shell-v36";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.

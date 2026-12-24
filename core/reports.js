@@ -101,6 +101,7 @@ function computeOwedByProject() {
         name: p.name,
         unpaid: unpaid.reduce((sum, i) => sum + (Number(i.total) || 0), 0),
         unpaidCount: unpaid.length,
+        overdue: unpaid.filter((i) => isInvoiceOverdue(i)).reduce((sum, i) => sum + (Number(i.total) || 0), 0),
         notInvoiced,
       };
     })
@@ -241,6 +242,7 @@ function reportOwedHtml() {
         <div class="min-w-0">
           <div class="text-sm font-medium text-slate-800 truncate" dir="auto">${escapeHtml(r.name)}</div>
           <div class="text-xs text-slate-500">${parts.join(" · ")}</div>
+          ${r.overdue >= 0.005 ? `<div class="text-xs font-medium text-rose-700">${formatMoney(r.overdue)} overdue</div>` : ""}
         </div>
         <div class="text-sm font-semibold text-slate-800 whitespace-nowrap">${formatMoney(r.unpaid + r.notInvoiced)}</div>
       </li>`;
@@ -378,6 +380,7 @@ function buildReportSheets(year, projectId) {
       name: "Invoices",
       columns: [
         { header: "Issued", type: "date", width: 12 },
+        { header: "Due", type: "date", width: 12 },
         { header: "Invoice #", width: 10 },
         { header: "Project", width: 24 },
         { header: "Client", width: 28 },
@@ -389,11 +392,12 @@ function buildReportSheets(year, projectId) {
         .filter((i) => inScope(i) && isSentInvoice(i) && inYear(dayYearMonth(i.dateIssued)))
         .map((i) => [
           day(i.dateIssued),
+          i.dueDate ? day(i.dueDate) : null,
           String(i.invoiceNumber),
           reportProjectName(i.projectId),
           (i.clientDetails || "").split("\n")[0],
           Number(i.total) || 0,
-          i.paid ? "Paid" : "Unpaid",
+          i.paid ? "Paid" : isInvoiceOverdue(i) ? "Overdue" : "Unpaid",
           i.paid && i.paidAt ? new Date(i.paidAt) : null,
         ])
         .sort(byFirstCell),
