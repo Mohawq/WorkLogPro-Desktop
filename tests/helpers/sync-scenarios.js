@@ -359,7 +359,7 @@ function defineSyncScenarios({ createServer, realtime = true, supabaseStates = f
     assert.deepEqual(phone.queue().map((o) => o.table), ["invoices"]);
   });
 
-  test("the purge removes week-old soft-deletes, and tombstones outlive it", async () => {
+  test("the purge empties week-old deletions, and removes them after half a year", async () => {
     const { clock, server, laptop } = await setup();
     const exp = addExpense(laptop, "Old", 1);
     await laptop.sync();
@@ -371,10 +371,99 @@ function defineSyncScenarios({ createServer, realtime = true, supabaseStates = f
     assert.equal(await server.purge(), 0, "not yet 7 days");
     clock.advance(2 * HOUR);
     assert.equal(await server.purge(), 1);
-    assert.equal(server.row("expenses", exp.syncId), null);
-    // TOMBSTONE_RETENTION_MS (8 days) is longer than the purge window, so
-    // the local tombstone is still there to block any stale copy.
+    const row = server.row("expenses", exp.syncId);
+    assert.ok(row.deleted_at, "the deletion is still known");
+    assert.equal(row.description ?? null, null, "its content is gone");
+    assert.equal(row.amount ?? null, null);
+    assert.equal(await server.purge(), 0, "done once");
     assert.equal(laptop.get("pendingDeletions").filter((d) => d.table === "expenses").length, 1);
+    clock.advance(174 * DAY);
+    assert.equal(await server.purge(), 1);
+    assert.equal(server.row("expenses", exp.syncId), null);
+  });
+
+  // The server used to forget a deletion after 7 days. A device that was
+  // off for longer then found its copy missing on the server at the next
+  // start, uploaded it again, and the deleted record came back everywhere.
+  test("a device that was off for a month doesn't bring a deleted record back", async () => {
+    const { clock, server, laptop, phone } = await setup();
+    const exp = addExpense(laptop, "Deleted", 1);
+    await laptop.sync();
+    await phone.sync();
+    assert.equal(phone.get("expenses").length, 1);
+
+    laptop.ctx.deleteExpense(laptop.get("expenses")[0].id);
+    await laptop.sync();
+    clock.advance(30 * DAY);
+    await server.purge();
+
+    await phone.ctx.reconcileLocalWithServer();
+    await phone.sync();
+    await laptop.sync();
+    assert.equal(phone.get("expenses").length, 0);
+    assert.equal(laptop.get("expenses").length, 0);
+    assert.ok(server.row("expenses", exp.syncId).deleted_at);
+  });
+
+  test("one record the server refuses doesn't hold up the ones behind it", async () => {
+    const { server, laptop } = await setup();
+    const bad = addExpense(laptop, "Refused", 1);
+    const good = addExpense(laptop, "Fine", 2);
+    const BackendError = laptop.ctx.__get("BackendError");
+    const real = laptop.ctx.backend.upsert;
+    laptop.ctx.backend.upsert = (table, row) =>
+      row.id === bad.syncId ? Promise.reject(new BackendError("other", "refused")) : real(table, row);
+    await laptop.sync();
+    laptop.ctx.backend.upsert = real;
+    assert.ok(server.row("expenses", good.syncId), "the good one got through");
+    assert.deepEqual(laptop.queue().map((o) => o.recordSyncId), [bad.syncId], "the refused one waits");
+    await laptop.sync();
+    assert.ok(server.row("expenses", bad.syncId));
+  });
+
+  test("the project on screen is deleted on another device: this one leaves it", async () => {
+    const { laptop, phone } = await setup();
+    const id = phone.get("activeProjectId");
+    assert.ok(id);
+    laptop.ctx.deleteProject(laptop.get("activeProjectId"));
+    await laptop.sync();
+    await phone.sync();
+    assert.equal(phone.get("projects").some((p) => p.id === id), false);
+    assert.notEqual(phone.get("activeProjectId"), id);
+  });
+
+  test("an edit from another device keeps which sessions a merged day contains", async () => {
+    const { laptop, phone } = await setup();
+    const projectId = laptop.get("activeProjectId");
+    const day = (h) => new Date(Date.UTC(2026, 11, 9, h)).toISOString();
+    [[8, 9], [10, 12]].forEach(([from, to], i) => {
+      const log = {
+        id: i + 1,
+        projectId,
+        startTimeISO: day(from),
+        endTimeISO: day(to),
+        breakMs: 0,
+        netDurationMs: (to - from) * HOUR,
+        hourlyRate: 20,
+        notes: "",
+      };
+      laptop.ctx.stampAndSync("logs", log);
+      laptop.ref("logs").push(log);
+    });
+    laptop.ctx.consolidateDailyLogs();
+    const before = laptop.get("logs")[0];
+    assert.equal(before.sessionCount, 2);
+    await laptop.sync();
+    await phone.sync();
+    const edited = phone.ref("logs")[0];
+    edited.notes = "edited";
+    phone.ctx.stampAndSync("logs", edited);
+    await phone.sync();
+    await laptop.sync();
+    const after = laptop.get("logs")[0];
+    assert.equal(after.notes, "edited");
+    assert.equal(after.sessionCount, 2);
+    assert.deepEqual(after.mergedSyncIds, before.mergedSyncIds);
   });
 
   // Fixed 2026-12-17 (found by this suite). The queue keeps one op per

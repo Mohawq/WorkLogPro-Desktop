@@ -432,14 +432,16 @@ describe("Worker: data rules", () => {
     assert.equal(err.headers.get("Access-Control-Allow-Origin"), "*");
   });
 
-  test("the daily job purges week-old soft-deletes and expired sessions", async () => {
+  test("the daily job empties week-old soft-deletes, later removes them, and drops expired sessions", async () => {
     const { s, a } = await twoUsers();
     const p = project({ deleted_at: "2026-12-01T00:00:00.000Z" });
     await s.call("POST", "/v1/rows/projects", { body: p, token: a });
     const removed = await s.worker.handleScheduled(s.env, Date.parse("2026-12-08T00:00:01.000Z"));
     assert.equal(removed, 1);
-    assert.equal(s.row("projects", p.id), null);
+    assert.equal(s.row("projects", p.id).name, null);
+    assert.ok(s.row("projects", p.id).deleted_at);
     await s.worker.handleScheduled(s.env, Date.parse("2027-12-01T00:00:00.000Z"));
+    assert.equal(s.row("projects", p.id), null);
     assert.equal(s.db.raw.prepare("SELECT count(*) n FROM sessions").get().n, 0);
   });
 });

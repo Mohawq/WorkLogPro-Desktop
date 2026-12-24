@@ -59,6 +59,12 @@
         return isNaN(parsed) ? Date.now() : parsed;
       }
 
+      // Whole cents. The toFixed() step hides binary noise (1.005 * 100 is
+      // 100.49999999999999), which would otherwise round the wrong way.
+      function roundCents(n) {
+        return Math.round(Number(((Number(n) || 0) * 100).toFixed(6))) / 100;
+      }
+
       // Local id for line items within a single draft (separate from
       // sourceLogId/sourceExpenseId, which point back at the real records).
       function generateId() {

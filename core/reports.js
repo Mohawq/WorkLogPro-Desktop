@@ -19,9 +19,9 @@ function logHours(log) {
 
 // A shift is priced at its own stored rate, like Work Earnings in
 // renderStats(). Never re-priced from the project's current rate unless it
-// has none.
+// has none. In whole cents, so shifts, invoice rows and totals always add up.
 function logPay(log) {
-  return logHours(log) * (Number(log.hourlyRate) || getProjectRate(log.projectId));
+  return roundCents(logHours(log) * (Number(log.hourlyRate) || getProjectRate(log.projectId)));
 }
 
 // { year, month (0-11) } in local time, or null for an unreadable date.
@@ -95,7 +95,7 @@ function computeOwedByProject() {
       const coverage = getInvoiceCoverage(p.id);
       let notInvoiced = 0;
       logs.forEach((l) => {
-        if (l.projectId === p.id && !coverage.logs.has(l.id)) notInvoiced += logPay(l);
+        if (l.projectId === p.id) notInvoiced += unbilledLogPay(l, coverage);
       });
       expenses.forEach((e) => {
         if (e.projectId === p.id && !coverage.expenses.has(e.id)) notInvoiced += Number(e.amount) || 0;
@@ -305,7 +305,9 @@ function buildReportSheets(year, projectId) {
     if (!coverageByProject.has(record.projectId)) {
       coverageByProject.set(record.projectId, getInvoiceCoverage(record.projectId));
     }
-    const inv = coverageByProject.get(record.projectId)[kind].get(record.id);
+    const coverage = coverageByProject.get(record.projectId);
+    const partial = kind === "logs" && coverage.partial.get(record.id);
+    const inv = partial ? partial.invoice : coverage[kind].get(record.id);
     return inv ? String(inv.invoiceNumber) : "";
   };
   const day = (value) => {

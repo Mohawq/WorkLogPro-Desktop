@@ -59,7 +59,7 @@
 // v36: invoice due dates and payment details.
 // v37: history search and month groups (history.js, ui.js, invoicing.js).
 // v38: dark mode (theme.js, index.html, app.css).
-const CACHE_NAME = "worklogpro-shell-v39";
+const CACHE_NAME = "worklogpro-shell-v40";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.

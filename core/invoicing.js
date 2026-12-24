@@ -132,6 +132,7 @@
       }
 
       function openCreateInvoiceModal() {
+        if (!requireActiveProject()) return;
         const project = getActiveProject();
         document.getElementById("invBusinessName").value = businessName;
         // Pre-fills "Bill To" with the active project's name — the user can
@@ -313,13 +314,12 @@
           document.querySelectorAll(".inv-expense-check:checked"),
         ).map((el) => Number(el.value));
 
-        const laborTotal = logs
-          .filter((log) => checkedShiftIds.includes(log.id))
-          .reduce((sum, log) => {
-            const hours = (Number(log.netDurationMs) || 0) / (1000 * 60 * 60);
-            const rate = Number(log.hourlyRate) || getActiveRate();
-            return sum + hours * rate;
-          }, 0);
+        const coverage = getInvoiceCoverage(activeProjectId);
+        const laborTotal = workItemsLaborTotal(
+          logs
+            .filter((log) => checkedShiftIds.includes(log.id))
+            .map((log) => billableLogTime(log, coverage)),
+        );
 
         // Labor only: the checked expenses still appear as their own rows on
         // the invoice and are added to the total there (see
@@ -393,11 +393,16 @@
           inv && inv.invoiceNumber ? `#${inv.invoiceNumber}` : tx("an earlier invoice");
 
         const shiftRow = (log, billedBy) => {
-          const hrs = ((Number(log.netDurationMs) || 0) / (1000 * 60 * 60)).toFixed(2);
+          const hrs = (billedBy ? logHours(log) : billableLogTime(log, coverage).hours).toFixed(2);
+          // Only the hours an earlier invoice left out are offered.
+          const rest = billedBy ? null : coverage.partial.get(log.id);
+          const restNote = rest
+            ? ` — ${tx("{n} hrs already on invoice {number}", { n: rest.billedHours.toFixed(2), number: escapeHtml(invoiceLabel(rest.invoice)) })}`
+            : "";
           return `
                     <label class="flex items-center gap-2 py-1.5 text-xs ${billedBy ? "text-slate-400" : "text-slate-600"}">
                       <input type="checkbox" class="inv-shift-check" value="${log.id}" ${billedBy ? "data-billed" : "checked data-fresh"} onchange="handleInvoicePickRowChange('inv-shift-check')" />
-                      <span class="flex-1">${escapeHtml(log.date || "")} — ${tx("{n} hrs", { n: hrs })} — ${escapeHtml(displayNote(log.notes || "Normal Shift"))}${billedBy ? ` — ${tx("on invoice {number}", { number: escapeHtml(invoiceLabel(billedBy)) })}` : ""}</span>
+                      <span class="flex-1">${escapeHtml(log.date || "")} — ${tx("{n} hrs", { n: hrs })} — ${escapeHtml(displayNote(log.notes || "Normal Shift"))}${restNote}${billedBy ? ` — ${tx("on invoice {number}", { number: escapeHtml(invoiceLabel(billedBy)) })}` : ""}</span>
                     </label>`;
         };
         const expenseRow = (exp, billedBy) => `
@@ -578,29 +583,30 @@
           document.querySelectorAll(".inv-expense-check:checked"),
         ).map((el) => Number(el.value));
 
+        const coverage = getInvoiceCoverage(activeProjectId);
         const workItems = logs
           .filter((log) => checkedShiftIds.includes(log.id))
-          .map((log) => ({
+          .map((log) => ({ log, ...billableLogTime(log, coverage) }))
+          .map(({ log, hours, rate }) => ({
             id: generateId(),
             sourceLogId: log.id,
             // Saved on the invoice line (syncs inside line_items) so Total
             // Payout Due knows exactly which shift a paid invoice covered —
             // see core/ui.js's computeUnbilledPayout().
             sourceLogSyncId: log.syncId || null,
+            // How much of the shift this line bills, kept even if the hours
+            // are changed by hand in the preview. Hours added to the shift
+            // later are then still owed (getInvoiceCoverage()).
+            sourceHours: hours,
+            sourceRate: rate,
             date: log.date || "",
             description: log.notes || "Normal Shift",
-            // Kept at full precision, NOT rounded to 2 decimals here — this
-            // value feeds every downstream total (computeInvoiceTotals(),
-            // buildInvoiceSnapshot()'s amount, the editor's live amount
-            // column), and rounding it this early is exactly what caused
-            // invoice totals to drift a cent or two from renderStats()'s
-            // "Total Payout Due" (which sums raw hours × rate and rounds
-            // only the final total). Display-time rounding happens
-            // separately, in renderInvoiceEditor()'s input value and
-            // generateInvoiceHTML()'s .toFixed(2) — this field itself
-            // stays precise so the two totals agree to the cent.
-            hours: (Number(log.netDurationMs) || 0) / (1000 * 60 * 60),
-            rate: Number(log.hourlyRate) || getActiveRate(),
+            // Full-precision hours, not the 2 decimals shown: rounding them
+            // here made invoices drift from Total Payout Due. Money is
+            // rounded per row instead (workItemAmount(), logPay()), the
+            // same way in both, so rows, totals and Payout Due all agree.
+            hours,
+            rate,
           }));
 
         const expenseItems = expenses
@@ -790,10 +796,14 @@
       // in "calculated" mode. Expense rows are NOT folded in: they are
       // still printed as their own rows on the invoice.
       function workItemsLaborTotal(workItems) {
-        return (workItems || []).reduce(
-          (sum, w) => sum + (Number(w.hours) || 0) * (Number(w.rate) || 0),
-          0,
-        );
+        return roundCents((workItems || []).reduce((sum, w) => sum + workItemAmount(w), 0));
+      }
+
+      // One shift row in whole cents, as printed. Summing unrounded rows
+      // gave an invoice whose rows didn't add up to its total (#15: rows
+      // $314.59, total $314.60).
+      function workItemAmount(w) {
+        return roundCents((Number(w.hours) || 0) * (Number(w.rate) || 0));
       }
 
       function computeInvoiceTotals(draft) {
@@ -825,11 +835,14 @@
           isProductInvoice: !!draft.isProductInvoice,
           workItems: draft.workItems.map((w) => ({
             ...(w.sourceLogSyncId ? { sourceLogSyncId: w.sourceLogSyncId } : {}),
+            ...(Number.isFinite(w.sourceHours)
+              ? { sourceHours: w.sourceHours, sourceRate: Number(w.sourceRate) || 0 }
+              : {}),
             date: w.date,
             description: w.description,
             hours: Number(w.hours) || 0,
             rate: Number(w.rate) || 0,
-            amount: (Number(w.hours) || 0) * (Number(w.rate) || 0),
+            amount: workItemAmount(w),
           })),
           expenseItems: draft.expenseItems.map((e) => ({
             ...(e.sourceExpenseSyncId
@@ -1044,9 +1057,7 @@
         const workBody = document.getElementById("pvWorkItemsBody");
         workBody.innerHTML = invoiceDraft.workItems
           .map((item) => {
-            const amount = (
-              (Number(item.hours) || 0) * (Number(item.rate) || 0)
-            ).toFixed(2);
+            const amount = workItemAmount(item).toFixed(2);
             return `
               <tr>
                 <td class="px-2 py-1.5"><input type="text" value="${escapeHtml(item.date)}" oninput="updateWorkItem('${item.id}','date',this.value)" class="w-24 text-xs border border-slate-200 rounded-lg px-2 py-1" /></td>
@@ -1106,9 +1117,7 @@
             `[data-work-amount="${item.id}"]`,
           );
           if (cell) {
-            cell.textContent = `$${(
-              (Number(item.hours) || 0) * (Number(item.rate) || 0)
-            ).toFixed(2)}`;
+            cell.textContent = `$${workItemAmount(item).toFixed(2)}`;
           }
         });
         invoiceDraft.expenseItems.forEach((item) => {
@@ -1237,7 +1246,7 @@
         const unchanged = !!saved && String(saved.invoiceNumber).trim() === value;
         const clash = unchanged ? null : findInvoiceUsingNumber(value, invoiceDraft.savedInvoiceId);
         const message = !value
-          ? "Enter an invoice number."
+          ? tx("Enter an invoice number.")
           : clash
             ? invoiceNumberClashMessage(value, clash)
             : "";
@@ -1890,6 +1899,8 @@
               id: generateId(),
               sourceLogId: null,
               sourceLogSyncId: li.sourceLogSyncId || null,
+              sourceHours: li.sourceHours,
+              sourceRate: li.sourceRate,
               date: li.date,
               description: li.description,
               hours: Number(li.hours) || 0,

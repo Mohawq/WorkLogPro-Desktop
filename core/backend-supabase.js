@@ -30,8 +30,10 @@
 //   6. An atomic per-user next-invoice-number function.
 //   7. A per-user change feed (insert/update), at-least-once.
 //   8. A server-set server_updated_at (arrival time) used as pull cursor.
-//   9. A daily job hard-deleting rows soft-deleted >= 7 days ago (must stay
-//      shorter than sync.js's TOMBSTONE_RETENTION_MS, 8 days).
+//   9. A daily job emptying rows soft-deleted >= 7 days ago (id, deleted_at
+//      and updated_at stay) and hard-deleting them after 180 days. Supabase
+//      hard-deletes after 7 days, so there a device that was off for longer
+//      brings deleted records back.
 //  10. Reading the caller's invoices that have a given invoice_number,
 //      deleted ones included (listInvoicesByNumber). Supabase's unique
 //      index counts soft-deleted rows, so sync.js needs to tell "taken by

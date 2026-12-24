@@ -37,6 +37,14 @@
       // Decides what happens at startup, once loadStoredData() has already
       // resolved `projects`/`activeProjectId` (including running the v2->v3
       // migration if needed). Runs before renderUI() paints the dashboard.
+      // Adding anything needs a project to add it to. The selected one can
+      // also have been deleted on another device.
+      function requireActiveProject() {
+        if (getActiveProject()) return true;
+        alert(tx("Select a project first."));
+        return false;
+      }
+
       function initProjectFlow() {
         // An in-progress shift already tells us which project this launch
         // is for — skip the picker entirely and land straight on that

@@ -9,7 +9,22 @@
 import { HttpError, iso, nowMs, requireUuid, toIsoOrNull } from "./http.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-export const PURGE_AFTER_MS = 7 * DAY_MS; // item 9; < sync.js TOMBSTONE_RETENTION_MS (8 days)
+// Item 9. A deleted record's content goes after a week. What stays is the
+// empty row (id, dates of the deletion), so a device that was off for longer
+// still learns about the deletion. Without it, that device found its copy
+// "missing on the server" at the next start and uploaded it again
+// (reconcileLocalWithServer()), bringing the record back everywhere.
+export const PURGE_AFTER_MS = 7 * DAY_MS;
+export const TOMBSTONE_MS = 180 * DAY_MS;
+
+// The columns emptied at PURGE_AFTER_MS: all that say something about the
+// record. The others are ids and bookkeeping, or can't be null.
+const CONTENT_COLUMNS = {
+  projects: ["name", "hourly_rate"],
+  shifts: ["clock_in", "clock_out", "break_start", "notes", "hourly_rate"],
+  expenses: ["amount", "description", "expense_date", "receipt_id", "file_name", "file_type"],
+  invoices: ["discount", "line_items"],
+};
 
 // Per table: each writable column and how to read it from the request.
 // "keep" columns are null-safe on update (item 4): a null push keeps the
@@ -316,11 +331,11 @@ export async function nextInvoiceNumber(env, userId) {
   return row.n;
 }
 
-// Item 9, run by the daily Cron Trigger. Returns rows removed.
+// Item 9, run by the daily Cron Trigger. Returns rows emptied or removed.
 export async function purgeDeleted(env, now = nowMs(env)) {
   const cutoff = iso(now - PURGE_AFTER_MS);
-  // Receipt files of expenses about to be purged go first, so a failed R2
-  // delete leaves the row for tomorrow's run instead of an orphaned file.
+  // Receipt files go first, so a failed R2 delete leaves the row for
+  // tomorrow's run instead of an orphaned file.
   if (env.RECEIPTS) {
     const { results } = await env.DB.prepare(
       `SELECT user_id, receipt_id FROM expenses
@@ -332,9 +347,16 @@ export async function purgeDeleted(env, now = nowMs(env)) {
     if (keys.length) await env.RECEIPTS.delete(keys);
   }
   const results = await env.DB.batch(
-    Object.keys(TABLES).map((t) =>
-      env.DB.prepare(`DELETE FROM ${t} WHERE deleted_at IS NOT NULL AND deleted_at <= ?`).bind(cutoff),
-    ),
+    Object.keys(TABLES).flatMap((t) => [
+      env.DB.prepare(`DELETE FROM ${t} WHERE deleted_at IS NOT NULL AND deleted_at <= ?`).bind(
+        iso(now - TOMBSTONE_MS),
+      ),
+      env.DB.prepare(
+        `UPDATE ${t} SET ${CONTENT_COLUMNS[t].map((c) => `${c} = NULL`).join(", ")}
+          WHERE deleted_at IS NOT NULL AND deleted_at <= ?
+            AND coalesce(${CONTENT_COLUMNS[t].join(", ")}) IS NOT NULL`,
+      ).bind(cutoff),
+    ]),
   );
   return results.reduce((n, r) => n + ((r.meta && r.meta.changes) || 0), 0);
 }
