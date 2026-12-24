@@ -12,30 +12,30 @@ const historyViews = {};
 const HISTORY_KINDS = {
   logs: {
     placeholder: "Search dates and notes",
-    one: "entry",
-    many: "entries",
+    one: "{n} entry",
+    many: "{n} entries",
     day: (log) => {
       const d = new Date(log.startTimeISO || log.date);
       return isNaN(d.getTime()) ? null : localDateInputValue(d);
     },
-    text: (log) => [log.date, log.notes],
+    text: (log) => [log.date, log.notes, displayNote(log.notes)],
     totals: (items) => {
       const hours = items.reduce((sum, l) => sum + logHours(l), 0);
-      return [`${hours.toFixed(2)} hrs`, formatMoney(items.reduce((sum, l) => sum + logPay(l), 0))];
+      return [tx("{n} hrs", { n: hours.toFixed(2) }), formatMoney(items.reduce((sum, l) => sum + logPay(l), 0))];
     },
   },
   expenses: {
     placeholder: "Search titles, categories, dates",
-    one: "expense",
-    many: "expenses",
+    one: "{n} expense",
+    many: "{n} expenses",
     day: (e) => expenseDayKey(e.date),
-    text: (e) => [e.date, e.title, e.category, formatMoney(e.amount)],
+    text: (e) => [e.date, e.title, e.category, tx(e.category), formatMoney(e.amount)],
     totals: (items) => [formatMoney(items.reduce((sum, e) => sum + (Number(e.amount) || 0), 0))],
   },
   invoices: {
     placeholder: "Search #number, client, status",
-    one: "invoice",
-    many: "invoices",
+    one: "{n} invoice",
+    many: "{n} invoices",
     byYear: true, // about one a month: months would be mostly headings
     keepOpen: (inv) => !inv.paid,
     day: (inv) => expenseDayKey(inv.dateIssued),
@@ -44,13 +44,13 @@ const HISTORY_KINDS = {
       inv.dateIssued,
       inv.clientDetails,
       formatMoney(inv.total),
-      inv.paid ? "Paid" : isInvoiceOverdue(inv) ? "Overdue Outstanding" : "Outstanding",
+      ...(inv.paid ? ["Paid"] : isInvoiceOverdue(inv) ? ["Overdue", "Outstanding"] : ["Outstanding"]).flatMap((s) => [s, tx(s)]),
       ...(inv.lineItems || []).map((li) => li.description),
     ],
     totals: (items) => {
       const sum = (list) => list.reduce((total, i) => total + (Number(i.total) || 0), 0);
       const unpaid = sum(items.filter((i) => !i.paid));
-      return [formatMoney(sum(items)), ...(unpaid ? [`${formatMoney(unpaid)} unpaid`] : [])];
+      return [formatMoney(sum(items)), ...(unpaid ? [tx("{money} unpaid", { money: formatMoney(unpaid) })] : [])];
     },
   },
 };
@@ -61,11 +61,11 @@ function searchText(value) {
 }
 
 // A period is "YYYY-MM", "YYYY" for invoices, "" for undated records.
-function historyPeriodLabel(period) {
-  if (!period) return "No date";
+function historyPeriodLabel(period, locale = isAppRtl() ? appLocale() : "en-US") {
+  if (!period) return tx("No date");
   const [y, m] = period.split("-").map(Number);
   if (!m) return String(y);
-  return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  return new Date(y, m - 1, 1).toLocaleDateString(locale, { month: "long", year: "numeric" });
 }
 
 function historyPeriod(kind, day) {
@@ -83,7 +83,9 @@ function groupHistory(kind, items, query = "") {
   const dated = items.map((item) => ({ item, day: cfg.day(item) || "" }));
   const found = dated.filter(({ item, day }) => {
     if (!words.length) return true;
-    const text = searchText([day, day && historyPeriodLabel(day.slice(0, 7)), ...cfg.text(item)].join("\n"));
+    const text = searchText(
+      [day, ...(day ? [historyPeriodLabel(day.slice(0, 7)), historyPeriodLabel(day.slice(0, 7), "en-US")] : []), ...cfg.text(item)].join("\n"),
+    );
     return words.every((w) => text.includes(w));
   });
   found.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
@@ -106,7 +108,7 @@ function historyView(kind) {
 
 function historySummary(kind, items) {
   const { one, many, totals } = HISTORY_KINDS[kind];
-  return [`${items.length} ${items.length === 1 ? one : many}`, ...totals(items)].join(" · ");
+  return [txCount(items.length, one, many), ...totals(items)].join(" · ");
 }
 
 // A search shows everything it finds. Otherwise the choice made by hand
@@ -131,7 +133,7 @@ function renderHistory(kind, tbody, items, buildRow) {
   const status = document.getElementById(`${kind}SearchStatus`);
   if (status) {
     const found = groups.flatMap((g) => g.items);
-    status.textContent = !searching ? "" : found.length ? `Found ${historySummary(kind, found)}` : "Nothing found.";
+    status.textContent = !searching ? "" : found.length ? tx("Found {summary}", { summary: historySummary(kind, found) }) : tx("Nothing found.");
   }
 
   // Rebuilding the rows drops the focus: put it back on the same heading.
@@ -144,7 +146,7 @@ function renderHistory(kind, tbody, items, buildRow) {
     const label = `
       <span class="font-semibold text-slate-700">${historyPeriodLabel(period)}</span>
       <span class="text-xs font-medium text-slate-500">${historySummary(kind, rows)}</span>`;
-    const layout = "w-full min-h-[44px] px-4 sm:px-6 py-2 flex flex-wrap items-center gap-x-3 text-left";
+    const layout = "w-full min-h-[44px] px-4 sm:px-6 py-2 flex flex-wrap items-center gap-x-3 text-start";
     const tr = document.createElement("tr");
     tr.className = "history-period bg-slate-50";
     tr.innerHTML = `<th colspan="7" class="p-0 font-normal">${
@@ -197,6 +199,7 @@ function renderHistorySearch(kind, tbody, count) {
       </div>`,
     );
     box = document.getElementById(`${kind}SearchBox`);
+    translateMarkup(box);
     document.getElementById(`${kind}Search`).addEventListener("input", (e) => {
       historyView(kind).query = e.target.value;
       HISTORY_RENDERERS[kind]();

@@ -59,7 +59,7 @@
 // v36: invoice due dates and payment details.
 // v37: history search and month groups (history.js, ui.js, invoicing.js).
 // v38: dark mode (theme.js, index.html, app.css).
-const CACHE_NAME = "worklogpro-shell-v38";
+const CACHE_NAME = "worklogpro-shell-v39";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
@@ -81,6 +81,8 @@ const SHELL_ASSETS = [
   "./vendor/html2canvas-1.4.1.min.js",
   "./vendor/jspdf-4.2.1.umd.min.js",
   "./core/theme.js",
+  "./core/language-ar.js",
+  "./core/language.js",
   "./core/state.js",
   "./core/storage.js",
   "./core/receipt-store.js",
@@ -99,6 +101,9 @@ const SHELL_ASSETS = [
   "./core/ui.js",
 ];
 
+// The app's language, written by index.html for the notifications below.
+const PREFS_CACHE = "worklogpro-prefs";
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
@@ -115,7 +120,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            .filter((key) => key !== CACHE_NAME && key !== PREFS_CACHE)
             .map((key) => caches.delete(key)),
         ),
       )
@@ -171,24 +176,46 @@ self.addEventListener("push", (event) => {
   try {
     message = event.data.json();
   } catch (e) {}
-  const since = new Date(message.sinceMs);
-  const time = since.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const today = since.toDateString() === new Date().toDateString();
-  const when = today ? time : `${since.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
-  const [title, body] = {
-    break: ["Still on break?", `You've been on break since ${when}.`],
-    shift: ["Still working?", `Your shift has been running since ${when}.`],
-    test: ["WorkLog Pro", "Notifications work on this device."],
-  }[message.kind] || ["WorkLog Pro", "Check your timer."];
-  event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon: "icon.png",
-      tag: message.key || "worklogpro",
-      renotify: true,
-    }),
-  );
+  event.waitUntil(showTimerNotification(message));
 });
+
+const NOTIFICATION_TEXTS = {
+  en: {
+    break: ["Still on break?", "You've been on break since {when}."],
+    shift: ["Still working?", "Your shift has been running since {when}."],
+    test: ["WorkLog Pro", "Notifications work on this device."],
+    other: ["WorkLog Pro", "Check your timer."],
+  },
+  ar: {
+    break: ["ما زلت في استراحة؟", "أنت في استراحة منذ {when}."],
+    shift: ["ما زلت تعمل؟", "دوامك مستمر منذ {when}."],
+    test: ["WorkLog Pro", "الإشعارات تعمل على هذا الجهاز."],
+    other: ["WorkLog Pro", "تحقق من المؤقت."],
+  },
+};
+
+async function showTimerNotification(message) {
+  let language = "en";
+  try {
+    const saved = await (await caches.open(PREFS_CACHE)).match("app-language");
+    if (saved && (await saved.text()) === "ar") language = "ar";
+  } catch (e) {}
+  const locale = language === "ar" ? "ar-u-nu-latn" : [];
+  const since = new Date(message.sinceMs);
+  const time = since.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  const today = since.toDateString() === new Date().toDateString();
+  const when = today ? time : `${since.toLocaleDateString(locale, { month: "short", day: "numeric" })}${language === "ar" ? "،" : ","} ${time}`;
+  const texts = NOTIFICATION_TEXTS[language];
+  const [title, body] = texts[message.kind] || texts.other;
+  return self.registration.showNotification(title, {
+    body: body.replace("{when}", when),
+    dir: language === "ar" ? "rtl" : "ltr",
+    lang: language,
+    icon: "icon.png",
+    tag: message.key || "worklogpro",
+    renotify: true,
+  });
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();

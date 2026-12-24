@@ -6,6 +6,10 @@
 
 const REPORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+function reportMonthName(index) {
+  return tx(REPORT_MONTHS[index]);
+}
+
 // What the view shows. In memory only: it opens on this year, all projects.
 let reportView = { year: null, projectId: "", metric: "earnings" };
 
@@ -109,12 +113,12 @@ function computeOwedByProject() {
 }
 
 function formatMoney(n) {
-  return `$${(Number(n) || 0).toFixed(2)}`;
+  return isolateInArabic(`$${(Number(n) || 0).toFixed(2)}`);
 }
 
 function reportProjectName(projectId) {
   const p = projects.find((x) => x.id === projectId);
-  return p ? p.name : "Unknown project";
+  return p ? p.name : tx("Unknown project");
 }
 
 function setReportView(change) {
@@ -155,15 +159,15 @@ function reportFiltersHtml(years) {
     `<option value="${escapeHtml(String(value))}"${selected ? " selected" : ""}>${escapeHtml(String(label))}</option>`;
   return `
     <div class="flex flex-wrap items-center gap-3">
-      <select id="reportYear" aria-label="Year" class="${field}" onchange="setReportView({ year: Number(this.value) })">
+      <select id="reportYear" aria-label="${tx("Year")}" class="${field}" onchange="setReportView({ year: Number(this.value) })">
         ${years.map((y) => option(y, y, y === reportView.year)).join("")}
       </select>
-      <select id="reportProject" aria-label="Project" class="${field} flex-1 min-w-0" onchange="setReportView({ projectId: this.value })">
-        ${option("", "All projects", !reportView.projectId)}
+      <select id="reportProject" aria-label="${tx("Project")}" class="${field} flex-1 min-w-0" onchange="setReportView({ projectId: this.value })">
+        ${option("", tx("All projects"), !reportView.projectId)}
         ${projects.map((p) => option(p.id, p.name, p.id === reportView.projectId)).join("")}
       </select>
       <button type="button" onclick="exportReportToExcel()" class="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 bg-primary hover:bg-primary/90 text-white text-sm font-semibold rounded-xl transition flex items-center justify-center gap-2">
-        <i class="fa-solid fa-file-excel"></i> Export to Excel
+        <i class="fa-solid fa-file-excel"></i> ${tx("Export to Excel")}
       </button>
     </div>`;
 }
@@ -178,10 +182,10 @@ function reportTilesHtml(total) {
   const unpaid = total.invoiced - total.paid;
   return `
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-      ${tile("Hours", `${total.hours.toFixed(2)} hrs`)}
-      ${tile("Work earnings", formatMoney(total.earnings))}
-      ${tile("Expenses", formatMoney(total.expenses))}
-      ${tile("Invoiced", formatMoney(total.invoiced), total.invoiced ? (unpaid >= 0.005 ? `${formatMoney(unpaid)} not paid yet` : "All paid") : "")}
+      ${tile(tx("Hours"), tx("{n} hrs", { n: total.hours.toFixed(2) }))}
+      ${tile(tx("Work earnings"), formatMoney(total.earnings))}
+      ${tile(tx("Expenses"), formatMoney(total.expenses))}
+      ${tile(tx("Invoiced"), formatMoney(total.invoiced), total.invoiced ? (unpaid >= 0.005 ? tx("{money} not paid yet", { money: formatMoney(unpaid) }) : tx("All paid")) : "")}
     </div>`;
 }
 
@@ -189,7 +193,7 @@ function reportTilesHtml(total) {
 // its value on hover, focus or tap, and the table below lists them all.
 function reportChartHtml(months, metric) {
   const isHours = metric === "hours";
-  const format = (v) => (isHours ? `${v.toFixed(2)} hrs` : formatMoney(v));
+  const format = (v) => (isHours ? tx("{n} hrs", { n: v.toFixed(2) }) : formatMoney(v));
   const values = months.map((m) => m[metric]);
   const max = Math.max(...values);
   const peak = values.indexOf(max);
@@ -200,8 +204,8 @@ function reportChartHtml(months, metric) {
   const bars = values
     .map((v, i) => {
       const height = max > 0 ? (v / max) * 100 : 0;
-      const label = `${REPORT_MONTHS[i]}: ${format(v)}`;
-      const tipSide = i < 3 ? "left-0" : i > 8 ? "right-0" : "left-1/2 -translate-x-1/2";
+      const label = `${reportMonthName(i)}: ${format(v)}`;
+      const tipSide = i < 3 ? "start-0" : i > 8 ? "end-0" : "left-1/2 -translate-x-1/2";
       return `
         <div class="group relative flex-1 h-full flex items-end justify-center focus:outline-none" tabindex="0" role="img" aria-label="${label}">
           <div class="w-full max-w-[24px] mx-px rounded-t bg-secondary group-hover:bg-primary group-focus:bg-primary" style="height:${height}%;${v > 0 ? "min-height:2px" : ""}"></div>
@@ -214,14 +218,14 @@ function reportChartHtml(months, metric) {
   return `
     <div class="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm">
       <div class="flex items-center justify-between gap-3">
-        <h3 class="text-base font-bold text-slate-800">${isHours ? "Hours per month" : "Work earnings per month"}</h3>
-        <div class="flex bg-slate-100 rounded-xl p-1 shrink-0">${toggle("earnings", "Earnings")}${toggle("hours", "Hours")}</div>
+        <h3 class="text-base font-bold text-slate-800">${isHours ? tx("Hours per month") : tx("Work earnings per month")}</h3>
+        <div class="flex bg-slate-100 rounded-xl p-1 shrink-0">${toggle("earnings", tx("Earnings"))}${toggle("hours", tx("Hours"))}</div>
       </div>
       ${
         max > 0
           ? `<div class="mt-10 h-40 flex border-b border-slate-200">${bars}</div>
-             <div class="flex mt-1.5" aria-hidden="true">${REPORT_MONTHS.map((m) => `<div class="flex-1 text-center text-xs text-slate-500"><span class="sm:hidden">${m[0]}</span><span class="hidden sm:inline">${m}</span></div>`).join("")}</div>`
-          : `<p class="py-10 text-center text-sm text-slate-500">No ${isHours ? "hours" : "earnings"} recorded in ${reportView.year}.</p>`
+             <div class="flex mt-1.5" aria-hidden="true">${REPORT_MONTHS.map((m, i) => `<div class="flex-1 text-center text-xs text-slate-500"><span class="sm:hidden">${isAppRtl() ? i + 1 : m[0]}</span><span class="hidden sm:inline">${reportMonthName(i)}</span></div>`).join("")}</div>`
+          : `<p class="py-10 text-center text-sm text-slate-500">${tx(isHours ? "No hours recorded in {year}." : "No earnings recorded in {year}.", { year: reportView.year })}</p>`
       }
     </div>`;
 }
@@ -234,15 +238,18 @@ function reportOwedHtml() {
   const line = (r) => {
     const parts = [];
     if (r.unpaid >= 0.005) {
-      parts.push(`${formatMoney(r.unpaid)} on ${r.unpaidCount} unpaid invoice${r.unpaidCount === 1 ? "" : "s"}`);
+      parts.push(tx("{money} on {invoices}", {
+          money: formatMoney(r.unpaid),
+          invoices: txCount(r.unpaidCount, "{n} unpaid invoice", "{n} unpaid invoices"),
+        }));
     }
-    if (r.notInvoiced >= 0.005) parts.push(`${formatMoney(r.notInvoiced)} not invoiced yet`);
+    if (r.notInvoiced >= 0.005) parts.push(tx("{money} not invoiced yet", { money: formatMoney(r.notInvoiced) }));
     return `
       <li class="py-3 flex items-center justify-between gap-4">
         <div class="min-w-0">
           <div class="text-sm font-medium text-slate-800 truncate" dir="auto">${escapeHtml(r.name)}</div>
           <div class="text-xs text-slate-500">${parts.join(" · ")}</div>
-          ${r.overdue >= 0.005 ? `<div class="text-xs font-medium text-rose-700">${formatMoney(r.overdue)} overdue</div>` : ""}
+          ${r.overdue >= 0.005 ? `<div class="text-xs font-medium text-rose-700">${tx("{money} overdue", { money: formatMoney(r.overdue) })}</div>` : ""}
         </div>
         <div class="text-sm font-semibold text-slate-800 whitespace-nowrap">${formatMoney(r.unpaid + r.notInvoiced)}</div>
       </li>`;
@@ -250,16 +257,16 @@ function reportOwedHtml() {
   return `
     <div class="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm">
       <div class="flex items-baseline justify-between gap-4">
-        <h3 class="text-base font-bold text-slate-800">Still owed to you</h3>
+        <h3 class="text-base font-bold text-slate-800">${tx("Still owed to you")}</h3>
         <div class="text-xl font-bold text-slate-800">${formatMoney(total)}</div>
       </div>
-      <p class="text-xs text-slate-500">From all years, whichever year is selected above.</p>
-      ${rows.length ? `<ul class="mt-2 divide-y divide-slate-100">${rows.map(line).join("")}</ul>` : `<p class="mt-3 text-sm text-slate-500">Nothing: everything is invoiced and paid.</p>`}
+      <p class="text-xs text-slate-500">${tx("From all years, whichever year is selected above.")}</p>
+      ${rows.length ? `<ul class="mt-2 divide-y divide-slate-100">${rows.map(line).join("")}</ul>` : `<p class="mt-3 text-sm text-slate-500">${tx("Nothing: everything is invoiced and paid.")}</p>`}
     </div>`;
 }
 
 function reportMonthsTableHtml({ months, total }) {
-  const num = "py-2 pl-3 text-right whitespace-nowrap";
+  const num = "py-2 ps-3 text-end whitespace-nowrap";
   const cells = (m) => `
     <td class="${num}">${m.hours.toFixed(2)}</td>
     <td class="${num}">${formatMoney(m.earnings)}</td>
@@ -273,17 +280,17 @@ function reportMonthsTableHtml({ months, total }) {
   if (!rows.length) return "";
   return `
     <div class="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm">
-      <h3 class="text-base font-bold text-slate-800">Month by month</h3>
-      <p class="text-xs text-slate-500">Invoices count in the month they were issued.</p>
+      <h3 class="text-base font-bold text-slate-800">${tx("Month by month")}</h3>
+      <p class="text-xs text-slate-500">${tx("Invoices count in the month they were issued.")}</p>
       <div class="overflow-x-auto mt-2">
         <table class="w-full text-sm text-slate-600 tabular-nums">
           <thead class="text-xs text-slate-500 border-b border-slate-200">
-            <tr><th class="py-2 text-left font-semibold">Month</th>${["Hours", "Earnings", "Expenses", "Invoiced", "Paid"].map((h) => `<th class="${num} font-semibold">${h}</th>`).join("")}</tr>
+            <tr><th class="py-2 text-start font-semibold">${tx("Month")}</th>${["Hours", "Earnings", "Expenses", "Invoiced", "Paid"].map((h) => `<th class="${num} font-semibold">${tx(h)}</th>`).join("")}</tr>
           </thead>
           <tbody class="divide-y divide-slate-100">
-            ${rows.map(({ m, i }) => `<tr><td class="py-2 font-medium text-slate-800">${REPORT_MONTHS[i]}</td>${cells(m)}</tr>`).join("")}
+            ${rows.map(({ m, i }) => `<tr><td class="py-2 font-medium text-slate-800">${reportMonthName(i)}</td>${cells(m)}</tr>`).join("")}
           </tbody>
-          <tfoot class="border-t border-slate-300 font-semibold text-slate-800"><tr><td class="py-2">Total</td>${cells(total)}</tr></tfoot>
+          <tfoot class="border-t border-slate-300 font-semibold text-slate-800"><tr><td class="py-2">${tx("Total")}</td>${cells(total)}</tr></tfoot>
         </table>
       </div>
     </div>`;
@@ -311,30 +318,32 @@ function buildReportSheets(year, projectId) {
 
   return [
     {
-      name: "Summary",
+      name: tx("Summary"),
+      rtl: isAppRtl(),
       columns: [
-        { header: "Month", width: 12 },
-        { header: "Hours", type: "money", width: 10 },
-        { header: "Work earnings ($)", type: "money", width: 18 },
-        { header: "Expenses ($)", type: "money", width: 14 },
-        { header: "Invoiced ($)", type: "money", width: 14 },
-        { header: "Paid ($)", type: "money", width: 12 },
+        { header: tx("Month"), width: 12 },
+        { header: tx("Hours"), type: "money", width: 10 },
+        { header: tx("Work earnings ($)"), type: "money", width: 18 },
+        { header: tx("Expenses ($)"), type: "money", width: 14 },
+        { header: tx("Invoiced ($)"), type: "money", width: 14 },
+        { header: tx("Paid ($)"), type: "money", width: 12 },
       ],
-      rows: [...months.map((m, i) => monthRow(`${REPORT_MONTHS[i]} ${year}`, m)), monthRow("Total", total)],
+      rows: [...months.map((m, i) => monthRow(`${reportMonthName(i)} ${year}`, m)), monthRow(tx("Total"), total)],
     },
     {
-      name: "Shifts",
+      name: tx("Shifts"),
+      rtl: isAppRtl(),
       columns: [
-        { header: "Date", type: "date", width: 12 },
-        { header: "Project", width: 24 },
-        { header: "Start", type: "time", width: 8 },
-        { header: "End", type: "time", width: 8 },
-        { header: "Break (min)", width: 12 },
-        { header: "Hours", type: "money", width: 8 },
-        { header: "Rate ($)", type: "money", width: 10 },
-        { header: "Pay ($)", type: "money", width: 10 },
-        { header: "Invoice #", width: 10 },
-        { header: "Notes", width: 40 },
+        { header: tx("Date"), type: "date", width: 12 },
+        { header: tx("Project"), width: 24 },
+        { header: tx("Start"), type: "time", width: 8 },
+        { header: tx("End"), type: "time", width: 8 },
+        { header: tx("Break (min)"), width: 12 },
+        { header: tx("Hours"), type: "money", width: 8 },
+        { header: tx("Rate ($)"), type: "money", width: 10 },
+        { header: tx("Pay ($)"), type: "money", width: 10 },
+        { header: tx("Invoice #"), width: 10 },
+        { header: tx("Notes"), width: 40 },
       ],
       rows: logs
         .filter((l) => inScope(l) && inYear(logYearMonth(l)))
@@ -348,20 +357,21 @@ function buildReportSheets(year, projectId) {
           Number(l.hourlyRate) || getProjectRate(l.projectId),
           logPay(l),
           invoiceNumberFor("logs", l),
-          l.notes || "",
+          displayNote(l.notes || ""),
         ])
         .sort(byFirstCell),
     },
     {
-      name: "Expenses",
+      name: tx("Expenses"),
+      rtl: isAppRtl(),
       columns: [
-        { header: "Date", type: "date", width: 12 },
-        { header: "Project", width: 24 },
-        { header: "Title", width: 32 },
-        { header: "Category", width: 16 },
-        { header: "Amount ($)", type: "money", width: 12 },
-        { header: "Receipt", width: 24 },
-        { header: "Invoice #", width: 10 },
+        { header: tx("Date"), type: "date", width: 12 },
+        { header: tx("Project"), width: 24 },
+        { header: tx("Title"), width: 32 },
+        { header: tx("Category"), width: 16 },
+        { header: tx("Amount ($)"), type: "money", width: 12 },
+        { header: tx("Receipt"), width: 24 },
+        { header: tx("Invoice #"), width: 10 },
       ],
       rows: expenses
         .filter((e) => inScope(e) && inYear(dayYearMonth(e.date)))
@@ -369,7 +379,7 @@ function buildReportSheets(year, projectId) {
           day(e.date),
           reportProjectName(e.projectId),
           e.title || "",
-          e.category || "",
+          tx(e.category || ""),
           Number(e.amount) || 0,
           e.fileName || "",
           invoiceNumberFor("expenses", e),
@@ -377,16 +387,17 @@ function buildReportSheets(year, projectId) {
         .sort(byFirstCell),
     },
     {
-      name: "Invoices",
+      name: tx("Invoices"),
+      rtl: isAppRtl(),
       columns: [
-        { header: "Issued", type: "date", width: 12 },
-        { header: "Due", type: "date", width: 12 },
-        { header: "Invoice #", width: 10 },
-        { header: "Project", width: 24 },
-        { header: "Client", width: 28 },
-        { header: "Total ($)", type: "money", width: 12 },
-        { header: "Status", width: 10 },
-        { header: "Paid on", type: "date", width: 12 },
+        { header: tx("Issued"), type: "date", width: 12 },
+        { header: tx("Due"), type: "date", width: 12 },
+        { header: tx("Invoice #"), width: 10 },
+        { header: tx("Project"), width: 24 },
+        { header: tx("Client"), width: 28 },
+        { header: tx("Total ($)"), type: "money", width: 12 },
+        { header: tx("Status"), width: 10 },
+        { header: tx("Paid on"), type: "date", width: 12 },
       ],
       rows: invoices
         .filter((i) => inScope(i) && isSentInvoice(i) && inYear(dayYearMonth(i.dateIssued)))
@@ -397,7 +408,7 @@ function buildReportSheets(year, projectId) {
           reportProjectName(i.projectId),
           (i.clientDetails || "").split("\n")[0],
           Number(i.total) || 0,
-          i.paid ? "Paid" : isInvoiceOverdue(i) ? "Overdue" : "Unpaid",
+          i.paid ? tx("Paid") : isInvoiceOverdue(i) ? tx("Overdue") : tx("Unpaid"),
           i.paid && i.paidAt ? new Date(i.paidAt) : null,
         ])
         .sort(byFirstCell),

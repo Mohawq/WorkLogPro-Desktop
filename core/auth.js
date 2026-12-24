@@ -146,33 +146,33 @@ async function initAuthUI() {
 function computeSyncStatus() {
   if (!_lastKnownSession) {
     return {
-      label: "Signed out",
-      short: "Signed out",
-      detail: "Not signed in — data is saved on this device only.",
+      label: tx("Signed out"),
+      short: tx("Signed out"),
+      detail: tx("Not signed in — data is saved on this device only."),
       dot: "bg-slate-400",
     };
   }
   // "Synced" is only ever shown when nothing is waiting: no queued op
   // (deferred, failed or not yet pushed) and no unresolved conflict.
   const pending = typeof getPendingOpCount === "function" ? getPendingOpCount() : 0;
-  const pendingText = `${pending} change${pending === 1 ? "" : "s"}`;
+  const changes = txCount(pending, "{n} change", "{n} changes");
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return {
-      label: pending > 0 ? `Offline — ${pendingText} saved locally` : "Offline — changes saved locally",
-      short: "Offline",
-      detail: "Offline — changes are saved locally and will sync when you're back online.",
+      label: pending > 0 ? tx("Offline — {changes} saved locally", { changes }) : tx("Offline — changes saved locally"),
+      short: tx("Offline"),
+      detail: tx("Offline — changes are saved locally and will sync when you're back online."),
       dot: "bg-amber-500",
     };
   }
   const activity = typeof getSyncActivity === "function" ? getSyncActivity() : "idle";
   if (activity === "syncing") {
-    return { label: "Syncing…", short: "Syncing…", detail: "Syncing…", dot: "bg-secondary animate-pulse" };
+    return { label: tx("Syncing…"), short: tx("Syncing…"), detail: tx("Syncing…"), dot: "bg-secondary animate-pulse" };
   }
   if (activity === "error") {
     return {
-      label: pending > 0 ? `Sync issue — ${pendingText} waiting, retrying` : "Sync issue — retrying",
-      short: "Retrying",
-      detail: "The last sync attempt failed — changes are saved locally and will retry automatically.",
+      label: pending > 0 ? tx("Sync issue — {changes} waiting, retrying", { changes }) : tx("Sync issue — retrying"),
+      short: tx("Retrying"),
+      detail: tx("The last sync attempt failed — changes are saved locally and will retry automatically."),
       dot: "bg-destructive",
     };
   }
@@ -181,24 +181,29 @@ function computeSyncStatus() {
   ).length;
   if (conflictCount > 0) {
     return {
-      label: `Sync conflict — action needed (${conflictCount})`,
-      short: "Conflict",
-      detail: "Something couldn't sync automatically — see Sync Conflicts in Settings.",
+      label: tx("Sync conflict — action needed ({n})", { n: conflictCount }),
+      short: tx("Conflict"),
+      detail: tx("Something couldn't sync automatically — see Sync Conflicts in Settings."),
       dot: "bg-destructive",
     };
   }
   if (pending > 0) {
     return {
-      label: `${pendingText} waiting to sync`,
-      short: `${pending} pending`,
-      detail: `${pendingText} saved on this device ${pending === 1 ? "hasn't" : "haven't"} reached the server yet.`,
+      label: tx("{changes} waiting to sync", { changes }),
+      short: tx("{n} pending", { n: pending }),
+      detail: tx(
+        pending === 1
+          ? "{changes} saved on this device hasn't reached the server yet."
+          : "{changes} saved on this device haven't reached the server yet.",
+        { changes },
+      ),
       dot: "bg-amber-500",
     };
   }
   if (activity === "ok") {
-    return { label: "Synced", short: "Synced", detail: "All changes synced.", dot: "bg-accent" };
+    return { label: tx("Synced"), short: tx("Synced"), detail: tx("All changes synced."), dot: "bg-accent" };
   }
-  return { label: "Connecting…", short: "Connecting…", detail: "Waiting for the first sync.", dot: "bg-slate-400" };
+  return { label: tx("Connecting…"), short: tx("Connecting…"), detail: tx("Waiting for the first sync."), dot: "bg-slate-400" };
 }
 
 function renderSyncStatus() {
@@ -222,19 +227,19 @@ function renderSyncStatus() {
 function describeConflictShift(conflict) {
   const s = (conflict && conflict.shift) || {};
   const started = Number.isFinite(Number(s.startTime))
-    ? new Date(Number(s.startTime)).toLocaleString([], {
+    ? appDateTime(new Date(Number(s.startTime)), {
         dateStyle: "medium",
         timeStyle: "short",
       })
-    : "Unknown time";
+    : tx("Unknown time");
   const project = projects.find((p) => p.id === s.projectId);
   const breakMins = Math.round((Number(s.totalBreakMs) || 0) / 60000);
   return {
     started,
-    project: project ? project.name : "Unknown project",
+    project: project ? project.name : tx("Unknown project"),
     breakText: s.breakStart
-      ? `${breakMins} min (was on break)`
-      : `${breakMins} min`,
+      ? tx("{n} min (was on break)", { n: breakMins })
+      : tx("{n} min", { n: breakMins }),
   };
 }
 
@@ -246,14 +251,14 @@ function handleKeepConflictShift(id) {
   const loser = describeConflictShift(conflict);
   const current = describeConflictShift({ shift: currentShift });
   const ok = confirm(
-    `Switch the running shift?\n\n` +
-      `Keep: started ${loser.started} (${loser.project}, break ${loser.breakText})\n` +
-      `Set aside: the current shift started ${current.started} (${current.project}, break ${current.breakText})\n\n` +
-      `The current shift will be listed here instead, so you can switch back.`,
+    tx("Switch the running shift?") + "\n\n" +
+      tx("Keep: started {started} ({project}, break {breakText})", loser) + "\n" +
+      tx("Set aside: the current shift started {started} ({project}, break {breakText})", current) + "\n\n" +
+      tx("The current shift will be listed here instead, so you can switch back."),
   );
   if (!ok) return;
   if (!keepConflictShiftInstead(id)) {
-    alert("That shift can't be restored any more — the kept shift has already been clocked out.");
+    alert(tx("That shift can't be restored any more — the kept shift has already been clocked out."));
   }
   renderUI();
 }
@@ -268,16 +273,17 @@ function handleDismissShiftConflict(id) {
   if (!conflict) return;
   if (conflict.kind === "server-active") {
     const okDismiss = confirm(
-      "Hide this notice?\n\nNothing is deleted. Your running shift still won't sync while the other shift stays active on the server.",
+      tx("Hide this notice?") + "\n\n" +
+        tx("Nothing is deleted. Your running shift still won't sync while the other shift stays active on the server."),
     );
     if (okDismiss) clearSyncConflict("shifts", id);
     return;
   }
   const d = describeConflictShift(conflict);
   const ok = confirm(
-    `Discard this shift for good?\n\n` +
-      `Started ${d.started} (${d.project}, break ${d.breakText}).\n\n` +
-      `Its hours will not be counted. It will be permanently removed from the server within 7 days and can't be recovered after that. If it was real time worked, add it as a manual entry first.`,
+    tx("Discard this shift for good?") + "\n\n" +
+      tx("Started {started} ({project}, break {breakText}).", d) + "\n\n" +
+      tx("Its hours will not be counted. It will be permanently removed from the server within 7 days and can't be recovered after that. If it was real time worked, add it as a manual entry first."),
   );
   if (!ok) return;
   clearSyncConflict("shifts", id);
@@ -290,11 +296,12 @@ function handleResumeStaleShift(id) {
   if (!conflict) return;
   const d = describeConflictShift(conflict);
   const ok = confirm(
-    `Resume this shift as your running shift?\n\nStarted ${d.started} (${d.project}, break ${d.breakText}).\n\n` +
-      `Its timer counts from that start time. If it should have ended long ago, discard it and add a manual entry instead.`,
+    tx("Resume this shift as your running shift?") + "\n\n" +
+      tx("Started {started} ({project}, break {breakText}).", d) + "\n\n" +
+      tx("Its timer counts from that start time. If it should have ended long ago, discard it and add a manual entry instead."),
   );
   if (!ok) return;
-  if (!resumeStaleShift(id)) alert("Clock out of the current shift first.");
+  if (!resumeStaleShift(id)) alert(tx("Clock out of the current shift first."));
   renderUI();
 }
 
@@ -305,8 +312,9 @@ function handleDiscardStaleShift(id) {
   if (!conflict) return;
   const d = describeConflictShift(conflict);
   const ok = confirm(
-    `Discard this shift?\n\nStarted ${d.started} (${d.project}, break ${d.breakText}).\n\n` +
-      `No hours are recorded for it. It's removed on every device, and from the server for good within 7 days.`,
+    tx("Discard this shift?") + "\n\n" +
+      tx("Started {started} ({project}, break {breakText}).", d) + "\n\n" +
+      tx("No hours are recorded for it. It's removed on every device, and from the server for good within 7 days."),
   );
   if (!ok) return;
   discardStaleShift(id);
@@ -320,8 +328,9 @@ function handleDiscardServerActiveShift(id) {
   if (!conflict || !conflict.other) return;
   const d = describeConflictShift({ shift: conflict.other });
   const ok = confirm(
-    `Discard the server's shift?\n\nStarted ${d.started} (${d.project}, break ${d.breakText}).\n\n` +
-      `No hours are recorded for it. Your own running shift then syncs normally.`,
+    tx("Discard the server's shift?") + "\n\n" +
+      tx("Started {started} ({project}, break {breakText}).", d) + "\n\n" +
+      tx("No hours are recorded for it. Your own running shift then syncs normally."),
   );
   if (!ok) return;
   discardServerActiveShift(id);
@@ -340,7 +349,7 @@ function renderAuthSettings() {
   if (signedIn) {
     const emailEl = document.getElementById("authUserEmail");
     if (emailEl) {
-      emailEl.textContent = _lastKnownSession.email || "Signed in";
+      emailEl.textContent = _lastKnownSession.email || tx("Signed in");
     }
   }
   renderSyncStatus();
@@ -359,13 +368,15 @@ function handleKeepBothInvoiceNumbers(id) {
   const inv = invoices.find((i) => i.id === id);
   if (!inv) return;
   const ok = confirm(
-    `Keep invoice #${inv.invoiceNumber} (${inv.language === "ar" ? "AR" : "EN"}, ${inv.dateIssued || "no date"}) with its current number?
-
-` +
-      `Another invoice already uses #${inv.invoiceNumber}. Both will keep that number, and this one will sync to your other devices. Nothing is renumbered.
-
-` +
-      `Only do this if the invoice was already sent with this number.`,
+    tx("Keep invoice #{number} ({language}, {date}) with its current number?", {
+      number: inv.invoiceNumber,
+      language: inv.language === "ar" ? "AR" : "EN",
+      date: inv.dateIssued || tx("no date"),
+    }) + "\n\n" +
+      tx("Another invoice already uses #{number}. Both will keep that number, and this one will sync to your other devices. Nothing is renumbered.", {
+        number: inv.invoiceNumber,
+      }) + "\n\n" +
+      tx("Only do this if the invoice was already sent with this number."),
   );
   if (!ok) return;
   keepBothInvoiceNumbers(id);
@@ -398,24 +409,24 @@ function renderSyncConflicts() {
   const invoiceItems = invoiceConflicts.map((c) => {
     const inv = invoices.find((i) => i.id === c.id);
     const label = inv
-      ? `Invoice #${escapeHtml(String(inv.invoiceNumber))} — ${escapeHtml(inv.dateIssued || "")}`
-      : `An invoice (no longer in your local history)`;
+      ? `${tx("Invoice #{number}", { number: escapeHtml(String(inv.invoiceNumber)) })} — ${escapeHtml(inv.dateIssued || "")}`
+      : tx("An invoice (no longer in your local history)");
     const keepBoth = inv
-      ? `<div class="flex flex-wrap items-center gap-2"><button type="button" onclick="handleKeepBothInvoiceNumbers(${Number(c.id)})" class="${btnPrimary}">Keep both numbers</button></div>`
+      ? `<div class="flex flex-wrap items-center gap-2"><button type="button" onclick="handleKeepBothInvoiceNumbers(${Number(c.id)})" class="${btnPrimary}">${tx("Keep both numbers")}</button></div>`
       : "";
     return `<li class="flex items-start gap-1.5">
         <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5 shrink-0"></i>
         <div class="flex-1 space-y-1.5">
-          <p>${label}: number conflicts with another invoice. Either open it, change the number and re-export, or keep both invoices with the same number (for example, if this one was already sent).</p>
+          <p>${tx("{label}: number conflicts with another invoice. Either open it, change the number and re-export, or keep both invoices with the same number (for example, if this one was already sent).", { label })}</p>
           ${keepBoth}
         </div>
       </li>`;
   });
   const btnDanger = "min-h-[44px] px-3 py-2 font-semibold text-destructive underline";
   const details = (d) => `<dl class="grid grid-cols-[auto_1fr] gap-x-2 text-slate-700">
-            <dt class="text-slate-500">Started</dt><dd class="font-medium">${escapeHtml(d.started)}</dd>
-            <dt class="text-slate-500">Project</dt><dd class="font-medium">${escapeHtml(d.project)}</dd>
-            <dt class="text-slate-500">Break</dt><dd class="font-medium">${escapeHtml(d.breakText)}</dd>
+            <dt class="text-slate-500">${tx("Started")}</dt><dd class="font-medium">${escapeHtml(d.started)}</dd>
+            <dt class="text-slate-500">${tx("Project")}</dt><dd class="font-medium">${escapeHtml(d.project)}</dd>
+            <dt class="text-slate-500">${tx("Break")}</dt><dd class="font-medium">${escapeHtml(d.breakText)}</dd>
           </dl>`;
   const shiftItems = shiftConflicts.map((c) => {
     const d = describeConflictShift(c);
@@ -423,16 +434,16 @@ function renderSyncConflicts() {
     if (c.kind === "stale") {
       const canResume = typeof canResumeStaleShift === "function" && canResumeStaleShift(c);
       const resumeControl = canResume
-        ? `<button type="button" onclick="handleResumeStaleShift('${id}')" class="${btnPrimary}">Resume it</button>`
-        : `<span class="block text-slate-500">Clock out of the current shift first to resume this one.</span>`;
+        ? `<button type="button" onclick="handleResumeStaleShift('${id}')" class="${btnPrimary}">${tx("Resume it")}</button>`
+        : `<span class="block text-slate-500">${tx("Clock out of the current shift first to resume this one.")}</span>`;
       return `<li class="flex items-start gap-1.5">
         <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5 shrink-0"></i>
         <div class="flex-1 space-y-1.5">
-          <p>A shift from another device has been "running" for more than a day, so it wasn't started here automatically:</p>
+          <p>${tx('A shift from another device has been "running" for more than a day, so it wasn\'t started here automatically:')}</p>
           ${details(d)}
           <div class="flex flex-wrap items-center gap-2">
             ${resumeControl}
-            <button type="button" onclick="handleDiscardStaleShift('${id}')" class="${btnDanger}">Discard it</button>
+            <button type="button" onclick="handleDiscardStaleShift('${id}')" class="${btnDanger}">${tx("Discard it")}</button>
           </div>
         </div>
       </li>`;
@@ -440,10 +451,10 @@ function renderSyncConflicts() {
     if (c.kind === "server-active") {
       const o = c.other ? describeConflictShift({ shift: c.other }) : null;
       const body = o
-        ? `<p>Your running shift couldn't sync: another active shift already exists on the server:</p>${details(o)}`
-        : `<p>Your running shift couldn't sync: the server reports another active shift, but it isn't visible (it may be a deleted shift the server still counts as active).</p>`;
+        ? `<p>${tx("Your running shift couldn't sync: another active shift already exists on the server:")}</p>${details(o)}`
+        : `<p>${tx("Your running shift couldn't sync: the server reports another active shift, but it isn't visible (it may be a deleted shift the server still counts as active).")}</p>`;
       const discardControl = o
-        ? `<button type="button" onclick="handleDiscardServerActiveShift('${id}')" class="${btnPrimary}">Discard the server's shift</button>`
+        ? `<button type="button" onclick="handleDiscardServerActiveShift('${id}')" class="${btnPrimary}">${tx("Discard the server's shift")}</button>`
         : "";
       return `<li class="flex items-start gap-1.5">
         <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5 shrink-0"></i>
@@ -451,7 +462,7 @@ function renderSyncConflicts() {
           ${body}
           <div class="flex flex-wrap items-center gap-2">
             ${discardControl}
-            <button type="button" onclick="handleDismissShiftConflict('${id}')" class="${btnDanger}">Dismiss</button>
+            <button type="button" onclick="handleDismissShiftConflict('${id}')" class="${btnDanger}">${tx("Dismiss")}</button>
           </div>
         </div>
       </li>`;
@@ -460,20 +471,20 @@ function renderSyncConflicts() {
       typeof canKeepConflictShiftInstead === "function" &&
       canKeepConflictShiftInstead(c);
     const keepControl = canKeep
-      ? `<button type="button" onclick="handleKeepConflictShift('${id}')" class="min-h-[44px] px-3 py-2 bg-primary hover:bg-primary/90 text-white font-semibold rounded-xl transition">Keep this one instead</button>`
-      : `<span class="block text-slate-500">The kept shift has already been clocked out — if this one was real time worked, add it as a manual entry.</span>`;
+      ? `<button type="button" onclick="handleKeepConflictShift('${id}')" class="min-h-[44px] px-3 py-2 bg-primary hover:bg-primary/90 text-white font-semibold rounded-xl transition">${tx("Keep this one instead")}</button>`
+      : `<span class="block text-slate-500">${tx("The kept shift has already been clocked out — if this one was real time worked, add it as a manual entry.")}</span>`;
     return `<li class="flex items-start gap-1.5">
         <i class="fa-solid fa-triangle-exclamation text-rose-500 mt-0.5 shrink-0"></i>
         <div class="flex-1 space-y-1.5">
-          <p>Two devices were clocked in at the same time. The most recently updated shift was kept; this one was set aside:</p>
+          <p>${tx("Two devices were clocked in at the same time. The most recently updated shift was kept; this one was set aside:")}</p>
           <dl class="grid grid-cols-[auto_1fr] gap-x-2 text-slate-700">
-            <dt class="text-slate-500">Started</dt><dd class="font-medium">${escapeHtml(d.started)}</dd>
-            <dt class="text-slate-500">Project</dt><dd class="font-medium">${escapeHtml(d.project)}</dd>
-            <dt class="text-slate-500">Break</dt><dd class="font-medium">${escapeHtml(d.breakText)}</dd>
+            <dt class="text-slate-500">${tx("Started")}</dt><dd class="font-medium">${escapeHtml(d.started)}</dd>
+            <dt class="text-slate-500">${tx("Project")}</dt><dd class="font-medium">${escapeHtml(d.project)}</dd>
+            <dt class="text-slate-500">${tx("Break")}</dt><dd class="font-medium">${escapeHtml(d.breakText)}</dd>
           </dl>
           <div class="flex flex-wrap items-center gap-2">
             ${keepControl}
-            <button type="button" onclick="handleDismissShiftConflict('${id}')" class="min-h-[44px] px-3 py-2 font-semibold text-destructive underline">Dismiss</button>
+            <button type="button" onclick="handleDismissShiftConflict('${id}')" class="min-h-[44px] px-3 py-2 font-semibold text-destructive underline">${tx("Dismiss")}</button>
           </div>
         </div>
       </li>`;
@@ -490,8 +501,8 @@ function renderLastSyncedText() {
   const lastOk =
     (typeof getLastSyncOkAt === "function" && getLastSyncOkAt()) || syncCursor;
   el.textContent = lastOk
-    ? `Last synced ${new Date(lastOk).toLocaleString()}`
-    : "Not synced yet";
+    ? tx("Last synced {time}", { time: appDateTime(new Date(lastOk)) })
+    : tx("Not synced yet");
 }
 
 // Maps a handful of common Supabase auth error messages to friendlier
@@ -503,15 +514,15 @@ function friendlyAuthError(err) {
   const message = (err && err.message) || "Something went wrong.";
   const lower = message.toLowerCase();
   if (lower.includes("invalid login credentials")) {
-    return "Incorrect email or password.";
+    return tx("Incorrect email or password.");
   }
   if (lower.includes("email not confirmed")) {
-    return "Please confirm your email first — check your inbox for the confirmation link.";
+    return tx("Please confirm your email first — check your inbox for the confirmation link.");
   }
   if (lower.includes("already registered") || lower.includes("already exists")) {
-    return "An account with this email already exists — try signing in instead.";
+    return tx("An account with this email already exists — try signing in instead.");
   }
-  return message;
+  return tx(message);
 }
 
 // Sub-toggle inside the password form itself: signing in vs. creating a
@@ -528,11 +539,11 @@ function setPasswordFormSignUpMode(isSignUp) {
   if (!modeInput) return;
 
   modeInput.value = isSignUp ? "signup" : "signin";
-  if (submitBtn) submitBtn.textContent = isSignUp ? "Create Account" : "Sign In";
+  if (submitBtn) submitBtn.textContent = isSignUp ? tx("Create Account") : tx("Sign In");
   if (toggleLink) {
     toggleLink.textContent = isSignUp
-      ? "Already have an account? Sign in"
-      : "New here? Create an account";
+      ? tx("Already have an account? Sign in")
+      : tx("New here? Create an account");
   }
   if (statusEl) statusEl.textContent = "";
 }
@@ -586,8 +597,8 @@ async function handlePasswordAuthSubmit(event) {
       if (result.needsConfirmation) setPasswordFormSignUpMode(false);
       if (statusEl) {
         statusEl.textContent = result.needsConfirmation
-          ? "Check your email to confirm your account, then sign in."
-          : "Account created and signed in.";
+          ? tx("Check your email to confirm your account, then sign in.")
+          : tx("Account created and signed in.");
       }
     } else {
       // A successful sign-in transitions renderAuthSettings() to the
@@ -616,7 +627,7 @@ async function handleSyncNowClick() {
   const originalLabel = btn ? btn.innerHTML : "";
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = "Syncing...";
+    btn.innerHTML = tx("Syncing...");
   }
   try {
     // runSyncCycle() already swallows its own errors (see its try/catch)
@@ -649,9 +660,9 @@ async function handleSignOutClick() {
   } catch (err) {
     // Still signed in (see signOut()) — say so instead of failing silently.
     alert(
-      "Couldn't sign out: " +
-        ((err && err.message) || err) +
-        "\nYou're still signed in. Check your connection and try again.",
+      tx("Couldn't sign out: {error}", { error: tx((err && err.message) || String(err)) }) +
+        "\n" +
+        tx("You're still signed in. Check your connection and try again."),
     );
     return;
   }

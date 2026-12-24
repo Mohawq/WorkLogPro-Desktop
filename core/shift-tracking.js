@@ -7,13 +7,13 @@
       function updateClock() {
         const now = new Date();
         document.getElementById("liveClock").textContent =
-          now.toLocaleTimeString([], {
+          appTime(now, {
             hour: "2-digit",
             minute: "2-digit",
             second: "2-digit",
           });
         document.getElementById("liveDate").textContent =
-          now.toLocaleDateString([], {
+          now.toLocaleDateString(appLocale(), {
             weekday: "long",
             month: "short",
             day: "numeric",
@@ -29,7 +29,7 @@
 
       function stopTimer() {
         if (timerInterval) clearInterval(timerInterval);
-        document.getElementById("shiftTimer").textContent = "00h 00m 00s";
+        document.getElementById("shiftTimer").textContent = tx("00h 00m 00s");
       }
 
       function updateTimerDisplay() {
@@ -72,7 +72,7 @@
 
       async function clockIn() {
         if (!activeProjectId) {
-          alert("Select a project first.");
+          alert(tx("Select a project first."));
           return;
         }
         if (currentShift || _clockInPending) return; // double-tap guard
@@ -185,7 +185,7 @@
 
         const minutes = parseInt(breakInput.value);
         if (isNaN(minutes) || minutes < 0) {
-          setFieldError(breakInput, "Enter a valid number of minutes.");
+          setFieldError(breakInput, tx("Enter a valid number of minutes."));
           return;
         }
 
@@ -200,7 +200,7 @@
           localDateInputValue(new Date(oldStart)) === sd;
         const newStart = unchangedStart ? oldStart : typedStart;
         if (!Number.isFinite(newStart) || newStart >= now) {
-          setFieldError(startTimeInput, "The start must be before now.");
+          setFieldError(startTimeInput, tx("The start must be before now."));
           return;
         }
 
@@ -212,7 +212,7 @@
           breakMs += now - getMsTimestamp(currentShift.breakStart);
         }
         if (breakMs >= now - newStart) {
-          setFieldError(breakInput, "The break must be shorter than the shift so far.");
+          setFieldError(breakInput, tx("The break must be shorter than the shift so far."));
           return;
         }
 

@@ -80,8 +80,8 @@
             openProjectPicker(
               true,
               failure.backupKey
-                ? `Your saved data could not be read, so your projects may be missing. A copy of the original was kept on this device (storage key "${failure.backupKey}"). Close this instead of adding a project, and get the data recovered first.`
-                : "Your saved data could not be read, and saving is turned off so it isn't overwritten. Close this instead of adding a project, and get the data recovered first.",
+                ? tx('Your saved data could not be read, so your projects may be missing. A copy of the original was kept on this device (storage key "{key}"). Close this instead of adding a project, and get the data recovered first.', { key: failure.backupKey })
+                : tx("Your saved data could not be read, and saving is turned off so it isn't overwritten. Close this instead of adding a project, and get the data recovered first."),
             );
             return;
           }
@@ -92,7 +92,7 @@
             );
             openProjectPicker(
               true,
-              "Existing shift/expense/invoice records were found, but no matching project. Adding a new project below will NOT reconnect them — this usually means something went wrong loading your existing project, not that this is a first-time setup. Close this and check your data (e.g. Backup Data) before continuing.",
+              tx("Existing shift/expense/invoice records were found, but no matching project. Adding a new project below will NOT reconnect them — this usually means something went wrong loading your existing project, not that this is a first-time setup. Close this and check your data (e.g. Backup Data) before continuing."),
             );
             return;
           }
@@ -286,7 +286,7 @@
       function requestSwitchProject() {
         if (currentShift) {
           alert(
-            "Clock out before switching projects — an active shift belongs to one project at a time.",
+            tx("Clock out before switching projects — an active shift belongs to one project at a time."),
           );
           return;
         }
@@ -299,7 +299,7 @@
 
         if (projects.length === 0) {
           list.innerHTML =
-            '<p class="text-xs text-slate-400 italic">No projects yet — add your first one below.</p>';
+            `<p class="text-xs text-slate-400 italic">${tx("No projects yet — add your first one below.")}</p>`;
           return;
         }
 
@@ -312,14 +312,14 @@
               (1000 * 60 * 60);
             return `
               <div class="flex items-center gap-2">
-                <button type="button" onclick="selectProject('${p.id}')" class="flex-1 min-w-0 flex items-center justify-between px-4 py-3 bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 rounded-xl transition text-left">
+                <button type="button" onclick="selectProject('${p.id}')" class="flex-1 min-w-0 flex items-center justify-between px-4 py-3 bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 rounded-xl transition text-start">
                   <div class="min-w-0">
                     <div class="text-sm font-semibold text-slate-800 truncate">${escapeHtml(p.name)}</div>
-                    <div class="text-xs text-slate-400">${totalHours.toFixed(2)} hrs logged · $${(Number(p.hourlyRate) || 0).toFixed(2)}/hr</div>
+                    <div class="text-xs text-slate-400">${tx("{hours} hrs logged · ${rate}/hr", { hours: totalHours.toFixed(2), rate: (Number(p.hourlyRate) || 0).toFixed(2) })}</div>
                   </div>
                   <i class="fa-solid fa-chevron-right text-slate-300 shrink-0"></i>
                 </button>
-                <button type="button" onclick="confirmDeleteProject('${p.id}')" title="Delete Project" class="shrink-0 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition">
+                <button type="button" onclick="confirmDeleteProject('${p.id}')" title="${tx("Delete Project")}" class="shrink-0 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition">
                   <i class="fa-solid fa-trash-can"></i>
                 </button>
               </div>`;
@@ -341,7 +341,7 @@
         // block deleting this one.
         if (currentShift && currentShift.projectId === id) {
           alert(
-            "Clock out before deleting this project — it has a shift in progress.",
+            tx("Clock out before deleting this project — it has a shift in progress."),
           );
           return;
         }
@@ -355,7 +355,12 @@
         ).length;
 
         const confirmed = confirm(
-          `Delete "${project.name}"?\n\nThis will permanently delete ${logCount} shift ${logCount === 1 ? "entry" : "entries"}, ${expenseCount} expense${expenseCount === 1 ? "" : "s"}, and ${invoiceCount} invoice${invoiceCount === 1 ? "" : "s"} tied to this project. This cannot be undone.`,
+          tx('Delete "{name}"?', { name: project.name }) + "\n\n" +
+            tx("This will permanently delete {shifts}, {expenses}, and {invoices} tied to this project. This cannot be undone.", {
+              shifts: txCount(logCount, "{n} shift entry", "{n} shift entries"),
+              expenses: txCount(expenseCount, "{n} expense", "{n} expenses"),
+              invoices: txCount(invoiceCount, "{n} invoice", "{n} invoices"),
+            }),
         );
         if (!confirmed) return;
 
@@ -481,7 +486,7 @@
         );
 
         if (!name || isNaN(rate) || rate < 0) {
-          alert("Enter a project name and a valid hourly rate.");
+          alert(tx("Enter a project name and a valid hourly rate."));
           return;
         }
 
@@ -512,21 +517,21 @@
         if (!nameEl || !switchBtn) return;
 
         const project = getActiveProject();
-        nameEl.textContent = project ? project.name : "No project selected";
+        nameEl.textContent = project ? project.name : tx("No project selected");
 
         const disabled = !!currentShift;
         switchBtn.disabled = disabled;
         switchBtn.title = disabled
-          ? "Clock out before switching projects"
-          : "Switch Project";
+          ? tx("Clock out before switching projects")
+          : tx("Switch Project");
 
         if (rateInput) {
           rateInput.value = project ? project.hourlyRate : "";
         }
         if (rateHint) {
           rateHint.textContent = project
-            ? `Applies to ${project.name}`
-            : "Select a project to set its rate";
+            ? tx("Applies to {name}", { name: project.name })
+            : tx("Select a project to set its rate");
         }
       }
 

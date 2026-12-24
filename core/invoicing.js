@@ -78,7 +78,7 @@
         const sigAnchor =
           (event.target.closest && event.target.closest("label")) || event.target;
         if (!["image/png", "image/jpeg"].includes(file.type)) {
-          setFieldError(event.target, "Use a PNG or JPEG image.", sigAnchor);
+          setFieldError(event.target, tx("Use a PNG or JPEG image."), sigAnchor);
           event.target.value = "";
           return;
         }
@@ -86,7 +86,7 @@
         if (file.size > SIGNATURE_MAX_BYTES) {
           setFieldError(
             event.target,
-            "This image is too large (max about 1 MB). Choose a smaller file.",
+            tx("This image is too large (max about 1 MB). Choose a smaller file."),
             sigAnchor,
           );
           event.target.value = "";
@@ -189,7 +189,7 @@
               <input type="checkbox" id="invIsProductInvoice" onchange="handleProductInvoiceToggle(this.checked)" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
               <label for="invIsProductInvoice" class="text-xs font-medium text-slate-700">Product Invoice (hide shift details from client)</label>
             </div>
-            <div id="productInvoiceOptions" class="hidden space-y-3 pl-6">
+            <div id="productInvoiceOptions" class="hidden space-y-3 ps-6">
               <div>
                 <label class="block text-xs font-medium text-slate-700 mb-1">Amount</label>
                 <div class="flex gap-2">
@@ -210,6 +210,7 @@
             </div>
           </div>`,
         );
+        translateMarkup(document.getElementById("productInvoiceSection"));
       }
 
       function handleProductInvoiceToggle(checked) {
@@ -282,7 +283,7 @@
           amountInput.readOnly = true;
           amountInput.classList.add("bg-slate-50");
           hint.textContent =
-            "Calculated from the checked shifts above. Checked expenses are listed and added separately.";
+            tx("Calculated from the checked shifts above. Checked expenses are listed and added separately.");
           // Re-syncs to the live total, discarding whatever manual edit was
           // there — switching back to calculated is meant to trust the
           // formula again, not preserve a manual override.
@@ -293,7 +294,7 @@
           // manual editing than 0.
           amountInput.readOnly = false;
           amountInput.classList.remove("bg-slate-50");
-          hint.textContent = "Enter the amount for this line. Checked expenses are listed and added separately.";
+          hint.textContent = tx("Enter the amount for this line. Checked expenses are listed and added separately.");
         }
       }
 
@@ -343,14 +344,14 @@
         // Both date fields share one row, so the message goes under the row.
         const rangeRow = startInput && startInput.parentElement;
         if (!startVal || !endVal) {
-          if (!startVal) setFieldError(startInput, "Choose a start date.");
+          if (!startVal) setFieldError(startInput, tx("Choose a start date."));
           if (!endVal) {
-            setFieldError(endInput, "Choose an end date.", startVal ? rangeRow : endInput);
+            setFieldError(endInput, tx("Choose an end date."), startVal ? rangeRow : endInput);
           }
           return;
         }
         if (endVal < startVal) {
-          setFieldError(endInput, "The end date is before the start date.", rangeRow);
+          setFieldError(endInput, tx("The end date is before the start date."), rangeRow);
           return;
         }
         setFieldError(startInput, "");
@@ -389,20 +390,20 @@
         // in core/ui.js.
         const coverage = getInvoiceCoverage(activeProjectId);
         const invoiceLabel = (inv) =>
-          inv && inv.invoiceNumber ? `#${inv.invoiceNumber}` : "an earlier invoice";
+          inv && inv.invoiceNumber ? `#${inv.invoiceNumber}` : tx("an earlier invoice");
 
         const shiftRow = (log, billedBy) => {
           const hrs = ((Number(log.netDurationMs) || 0) / (1000 * 60 * 60)).toFixed(2);
           return `
                     <label class="flex items-center gap-2 py-1.5 text-xs ${billedBy ? "text-slate-400" : "text-slate-600"}">
                       <input type="checkbox" class="inv-shift-check" value="${log.id}" ${billedBy ? "data-billed" : "checked data-fresh"} onchange="handleInvoicePickRowChange('inv-shift-check')" />
-                      <span class="flex-1">${escapeHtml(log.date || "")} — ${hrs} hrs — ${escapeHtml(log.notes || "Normal Shift")}${billedBy ? ` — on invoice ${escapeHtml(invoiceLabel(billedBy))}` : ""}</span>
+                      <span class="flex-1">${escapeHtml(log.date || "")} — ${tx("{n} hrs", { n: hrs })} — ${escapeHtml(displayNote(log.notes || "Normal Shift"))}${billedBy ? ` — ${tx("on invoice {number}", { number: escapeHtml(invoiceLabel(billedBy)) })}` : ""}</span>
                     </label>`;
         };
         const expenseRow = (exp, billedBy) => `
                     <label class="flex items-center gap-2 py-1.5 text-xs ${billedBy ? "text-slate-400" : "text-slate-600"}">
                       <input type="checkbox" class="inv-expense-check" value="${exp.id}" ${billedBy ? "data-billed" : "checked data-fresh"} onchange="handleInvoicePickRowChange('inv-expense-check')" />
-                      <span class="flex-1">${escapeHtml(exp.date || "")} — ${escapeHtml(exp.title)} — $${(Number(exp.amount) || 0).toFixed(2)}${billedBy ? ` — on invoice ${escapeHtml(invoiceLabel(billedBy))}` : ""}</span>
+                      <span class="flex-1">${escapeHtml(exp.date || "")} — ${escapeHtml(exp.title)} — $${(Number(exp.amount) || 0).toFixed(2)}${billedBy ? ` — ${tx("on invoice {number}", { number: escapeHtml(invoiceLabel(billedBy)) })}` : ""}</span>
                     </label>`;
 
         // Each group of 2+ rows (uninvoiced, and "already invoiced") gets
@@ -412,7 +413,7 @@
         const selectAllRow = (rowClass, group, count, checked) => `
                     <label class="flex items-center gap-2 py-3 mb-1 border-b border-slate-100 text-xs font-semibold text-slate-700 cursor-pointer select-none">
                       <input type="checkbox" class="inv-select-all" data-target="${rowClass}" data-group="${group}" ${checked ? "checked" : ""} onchange="toggleInvoicePickAll('${rowClass}', '${group}', this.checked)" />
-                      <span class="flex-1">Select all (${count})</span>
+                      <span class="flex-1">${tx("Select all ({n})", { n: count })}</span>
                     </label>`;
 
         const renderPickerList = (records, coveredMap, rowFn, emptyText, rowClass) => {
@@ -426,7 +427,7 @@
           if (billed.length > 0) {
             html += `
                     <details class="mt-1">
-                      <summary class="py-3 text-xs text-slate-500 cursor-pointer select-none">Show ${billed.length} already invoiced</summary>
+                      <summary class="py-3 text-xs text-slate-500 cursor-pointer select-none">${tx("Show {n} already invoiced", { n: billed.length })}</summary>
                       ${billed.length > 1 ? selectAllRow(rowClass, "billed", billed.length, false) : ""}
                       ${billed.map((r) => rowFn(r, coveredMap.get(r.id))).join("")}
                     </details>`;
@@ -438,14 +439,14 @@
           matchingLogs,
           coverage.logs,
           shiftRow,
-          "No uninvoiced shifts in this range.",
+          tx("No uninvoiced shifts in this range."),
           "inv-shift-check",
         );
         document.getElementById("invExpenseChecklist").innerHTML = renderPickerList(
           matchingExpenses,
           coverage.expenses,
           expenseRow,
-          "No uninvoiced expenses in this range.",
+          tx("No uninvoiced expenses in this range."),
           "inv-expense-check",
         );
 
@@ -925,12 +926,13 @@
               <input type="checkbox" id="pvIsProductInvoice" onchange="updateInvoiceProductToggle(this.checked)" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
               <label for="pvIsProductInvoice" class="text-xs font-medium text-slate-700">Product Invoice (hide shift details from client)</label>
             </div>
-            <div id="pvProductAmountModeWrap" class="hidden flex gap-2 pl-6">
+            <div id="pvProductAmountModeWrap" class="hidden flex gap-2 ps-6">
               <button type="button" id="pvProductCalcBtn" onclick="updateInvoiceProductAmountMode('calculated')" class="flex-1 py-1.5 text-xs font-semibold rounded-lg transition bg-indigo-600 text-white">Calculated from tracked hours</button>
               <button type="button" id="pvProductManualBtn" onclick="updateInvoiceProductAmountMode('manual')" class="flex-1 py-1.5 text-xs font-semibold rounded-lg transition bg-slate-100 text-slate-600">Manual amount</button>
             </div>
           </div>`,
         );
+        translateMarkup(document.getElementById("pvProductInvoiceSection"));
       }
 
       // Keeps the preview's own checkbox/buttons in sync with invoiceDraft —
@@ -1052,7 +1054,7 @@
                 <td class="px-2 py-1.5"><input type="number" step="0.01" min="0" value="${(Number(item.hours) || 0).toFixed(2)}" oninput="updateWorkItem('${item.id}','hours',this.value)" class="w-16 text-xs border border-slate-200 rounded-lg px-2 py-1" /></td>
                 <td class="px-2 py-1.5"><input type="number" step="0.01" min="0" value="${item.rate}" oninput="updateWorkItem('${item.id}','rate',this.value)" class="w-16 text-xs border border-slate-200 rounded-lg px-2 py-1" /></td>
                 <td data-work-amount="${item.id}" class="px-2 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap">$${amount}</td>
-                <td class="px-2 py-1.5 text-right"><button type="button" onclick="removeWorkItem('${item.id}')" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-xmark"></i></button></td>
+                <td class="px-2 py-1.5 text-end"><button type="button" onclick="removeWorkItem('${item.id}')" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-xmark"></i></button></td>
               </tr>`;
           })
           .join("");
@@ -1075,9 +1077,9 @@
 
             return `
               <tr>
-                <td class="px-2 py-1.5"><input type="text" value="${escapeHtml(item.description)}" placeholder="Item name" data-expense-desc="${item.id}" oninput="updateExpenseItem('${item.id}','description',this.value)" class="w-full text-xs border border-slate-200 rounded-lg px-2 py-1" /></td>
+                <td class="px-2 py-1.5"><input type="text" value="${escapeHtml(item.description)}" placeholder="${tx("Item name")}" data-expense-desc="${item.id}" oninput="updateExpenseItem('${item.id}','description',this.value)" class="w-full text-xs border border-slate-200 rounded-lg px-2 py-1" /></td>
                 <td class="px-2 py-1.5">${amountCell}</td>
-                <td class="px-2 py-1.5 text-right"><button type="button" onclick="removeExpenseItem('${item.id}')" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-xmark"></i></button></td>
+                <td class="px-2 py-1.5 text-end"><button type="button" onclick="removeExpenseItem('${item.id}')" class="text-slate-400 hover:text-rose-600"><i class="fa-solid fa-xmark"></i></button></td>
               </tr>`;
           })
           .join("");
@@ -1088,7 +1090,7 @@
         // so say so instead of showing a labor subtotal of $0.00.
         document.getElementById("pvLaborSubtotal").textContent =
           productLineCoversLabor(invoiceDraft)
-            ? "In services line"
+            ? tx("In services line")
             : `$${totals.laborSubtotal.toFixed(2)}`;
         document.getElementById("pvExpensesSubtotal").textContent =
           `$${totals.expensesSubtotal.toFixed(2)}`;
@@ -1218,7 +1220,10 @@
       // before using it (exportInvoiceToPDF()); this just says so earlier.
       // Created here rather than in both shells' markup.
       function invoiceNumberClashMessage(number, clash) {
-        return `#${String(number).trim()} is already used by another invoice (${clash.dateIssued || "no date"}${clash.exported === false ? ", unsent draft" : ""}). Choose another number.`;
+        return tx("#{number} is already used by another invoice ({date}). Choose another number.", {
+          number: String(number).trim(),
+          date: (clash.dateIssued || tx("no date")) + (clash.exported === false ? tx(", unsent draft") : ""),
+        });
       }
 
       function renderInvoiceNumberClashHint() {
@@ -1242,7 +1247,7 @@
 
       function renderDueDateHint() {
         const early = daysBetween(invoiceDraft.dateIssued, invoiceDraft.dueDate) < 0;
-        const message = early ? "The due date is before the issue date." : "";
+        const message = early ? tx("The due date is before the issue date.") : "";
         setFieldError(document.getElementById("pvDueDate"), message, null, { keepOnInput: true });
         return message || null;
       }
@@ -1514,7 +1519,7 @@
         // directly from core/. Every platform shell (Electron today, a future
         // PWA/Capacitor shell later) must define window.platformAdapter.exportPDF.
         if (!window.platformAdapter || typeof window.platformAdapter.exportPDF !== "function") {
-          alert("PDF export isn't available — try restarting the app.");
+          alert(tx("PDF export isn't available — try restarting the app."));
           return;
         }
 
@@ -1523,7 +1528,7 @@
         const exportBtn = document.getElementById("pvExportBtn");
         exportBtn.disabled = true;
         const originalLabel = exportBtn.innerHTML;
-        exportBtn.innerHTML = "Exporting...";
+        exportBtn.innerHTML = tx("Exporting...");
 
         try {
           // A not-yet-sent invoice with a local (offline) number gets a
@@ -1584,16 +1589,16 @@
 
           if (!result.success) {
             if (result.error !== "canceled") {
-              alert(`PDF export failed: ${result.error || "Unknown error"}`);
+              alert(tx("PDF export failed: {error}", { error: tx(result.error || "Unknown error") }));
             }
             return;
           }
 
           showInHistory("invoices", snapshot);
           saveInvoiceRecord(snapshot, { exported: true });
-          alert(`Invoice exported to:\n${result.filePath}`);
+          alert(`${tx("Invoice exported to:")}\n${tx(result.filePath)}`);
         } catch (err) {
-          alert(`PDF export failed: ${err.message}`);
+          alert(tx("PDF export failed: {error}", { error: tx(err.message) }));
         } finally {
           exportBtn.disabled = false;
           exportBtn.innerHTML = originalLabel;
@@ -1783,8 +1788,8 @@
       }
 
       function dueText(daysLate, dueDate) {
-        if (daysLate > 0) return `${daysLate} day${daysLate === 1 ? "" : "s"} late`;
-        return daysLate === 0 ? "Due today" : `Due ${escapeHtml(dueDate)}`;
+        if (daysLate > 0) return txCount(daysLate, "{n} day late", "{n} days late");
+        return daysLate === 0 ? tx("Due today") : tx("Due {date}", { date: escapeHtml(dueDate) });
       }
 
       function renderInvoiceHistory() {
@@ -1807,10 +1812,10 @@
           const clientFirstLine = (inv.clientDetails || "").split("\n")[0] || "—";
           const daysLate = invoiceDaysLate(inv);
           const statusBadge = inv.paid
-            ? `<span class="px-2 py-1 text-xs rounded-lg font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">Paid</span>`
+            ? `<span class="px-2 py-1 text-xs rounded-lg font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">${tx("Paid")}</span>`
             : daysLate > 0
-            ? `<span class="px-2 py-1 text-xs rounded-lg font-medium bg-rose-50 text-rose-700 border border-rose-200">Overdue</span>`
-            : `<span class="px-2 py-1 text-xs rounded-lg font-medium bg-amber-50 text-amber-700 border border-amber-200">Outstanding</span>`;
+            ? `<span class="px-2 py-1 text-xs rounded-lg font-medium bg-rose-50 text-rose-700 border border-rose-200">${tx("Overdue")}</span>`
+            : `<span class="px-2 py-1 text-xs rounded-lg font-medium bg-amber-50 text-amber-700 border border-amber-200">${tx("Outstanding")}</span>`;
           const dueNote =
             daysLate === null
               ? ""
@@ -1824,15 +1829,15 @@
             <td class="px-6 py-4 font-semibold text-emerald-600 whitespace-nowrap">$${(Number(inv.total) || 0).toFixed(2)}</td>
             <td class="px-6 py-4 whitespace-nowrap"><span class="px-2 py-1 text-xs rounded-lg font-medium bg-slate-100 text-slate-600">${inv.language === "ar" ? "AR" : "EN"}</span></td>
             <td class="px-6 py-4 whitespace-nowrap"><div>${statusBadge}${dueNote}</div></td>
-            <td class="px-6 py-4 text-right whitespace-nowrap">
+            <td class="px-6 py-4 text-end whitespace-nowrap">
               <div class="flex items-center justify-end gap-1">
-                <button onclick="toggleInvoicePaid(${inv.id})" class="${inv.paid ? "text-emerald-600 hover:text-slate-500" : "text-slate-400 hover:text-emerald-600"} transition px-2 py-1" title="${inv.paid ? "Mark as Unpaid" : "Mark as Paid"}">
+                <button onclick="toggleInvoicePaid(${inv.id})" class="${inv.paid ? "text-emerald-600 hover:text-slate-500" : "text-slate-400 hover:text-emerald-600"} transition px-2 py-1" title="${inv.paid ? tx("Mark as Unpaid") : tx("Mark as Paid")}">
                   <i class="fa-solid fa-circle-dollar-to-slot"></i>
                 </button>
-                <button onclick="reopenInvoice(${inv.id})" class="text-slate-400 hover:text-indigo-600 transition px-2 py-1" title="Reopen Invoice">
+                <button onclick="reopenInvoice(${inv.id})" class="text-slate-400 hover:text-indigo-600 transition px-2 py-1" title="${tx("Reopen Invoice")}">
                   <i class="fa-solid fa-arrow-up-right-from-square"></i>
                 </button>
-                <button onclick="confirmDeleteInvoice(${inv.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Invoice">
+                <button onclick="confirmDeleteInvoice(${inv.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="${tx("Delete Invoice")}">
                   <i class="fa-solid fa-trash-can"></i>
                 </button>
               </div>
@@ -1920,10 +1925,12 @@
         const inv = invoices.find((i) => i.id === id);
         if (!inv) return;
         const total = (Number(inv.total) || 0).toFixed(2);
-        const status = inv.paid ? "paid" : "not paid yet";
+        const status = inv.paid ? tx("paid") : tx("not paid yet");
         const ok = confirm(
-          `Delete invoice #${inv.invoiceNumber}${inv.dateIssued ? ` (${inv.dateIssued})` : ""}?\n\n` +
-            `Total $${total}, ${status}. Its shifts and expenses count as not invoiced again. This cannot be undone.`,
+          tx("Delete invoice {invoice}?", {
+            invoice: `#${inv.invoiceNumber}${inv.dateIssued ? ` (${inv.dateIssued})` : ""}`,
+          }) + "\n\n" +
+            tx("Total ${total}, {status}. Its shifts and expenses count as not invoiced again. This cannot be undone.", { total, status }),
         );
         if (ok) deleteInvoice(id);
       }

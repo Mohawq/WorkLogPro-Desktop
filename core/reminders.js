@@ -73,16 +73,32 @@ function getTimerReminder(now = Date.now()) {
 
 function formatReminderTime(ms) {
   const d = new Date(ms);
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const time = appTime(d, { hour: "2-digit", minute: "2-digit" });
   const today = d.toDateString() === new Date().toDateString();
-  return today ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+  return today ? time : `${d.toLocaleDateString(appLocale(), { month: "short", day: "numeric" })}${isAppRtl() ? "،" : ","} ${time}`;
 }
 
 function reminderText(reminder) {
   const since = formatReminderTime(reminder.sinceMs);
   return reminder.kind === "break"
-    ? `You've been on break since ${since}. Still on break?`
-    : `Your shift has been running since ${since}. Still working?`;
+    ? tx("You've been on break since {since}. Still on break?", { since })
+    : tx("Your shift has been running since {since}. Still working?", { since });
+}
+
+// The desktop tray's texts, in the app's language. {project} and {worked}
+// are filled in by platform-electron/main.js.
+function trayLabels() {
+  return {
+    off: tx("Clocked out"),
+    working: tx("Working, {worked} worked"),
+    break: tx("On break, {worked} worked"),
+    clockIn: tx("Clock In"),
+    startBreak: tx("Start Break"),
+    endBreak: tx("End Break"),
+    clockOut: tx("Clock Out"),
+    open: tx("Open WorkLog Pro"),
+    quit: tx("Quit"),
+  };
 }
 
 // Every 30 seconds and after every change (renderUI()).
@@ -98,6 +114,7 @@ function checkTimer(now = Date.now()) {
       project: (shiftProject || project || {}).name || "",
       canClockIn: Boolean(project),
       worked: currentShift ? formatMinutesHM(currentShiftWorkedMs(now) / 60000) : "",
+      labels: trayLabels(),
     });
   }
 
@@ -115,7 +132,7 @@ function checkTimer(now = Date.now()) {
   reminderNotified.count += 1;
   reminderNotified.at = now;
   adapter.notify({
-    title: reminder.kind === "break" ? "Still on break?" : "Still working?",
+    title: reminder.kind === "break" ? tx("Still on break?") : tx("Still working?"),
     body: reminderText(reminder),
   });
 }
@@ -159,14 +176,14 @@ function renderTimerReminder() {
   const reminder = due && due.key !== reminderHidden ? due : null;
   const onBreak = Boolean(currentShift.breakStart);
   const open = stopTimeFormOpen || Boolean(reminder);
-  const key = [currentShift.startTime, currentShift.breakStart, currentShift.totalBreakMs, reminder && reminder.key, open].join("|");
+  const key = [currentShift.startTime, currentShift.breakStart, currentShift.totalBreakMs, reminder && reminder.key, open, getAppLanguage()].join("|");
   if (key === reminderRenderedKey) return;
   reminderRenderedKey = key;
 
   if (!open) {
     box.innerHTML = `
       <button type="button" onclick="toggleStopTimeForm()" class="w-full min-h-[44px] sm:min-h-0 text-xs text-slate-500 hover:text-slate-700 font-medium transition">
-        Forgot to stop the timer?
+        ${tx("Forgot to stop the timer?")}
       </button>`;
     return;
   }
@@ -178,15 +195,15 @@ function renderTimerReminder() {
       ${reminder ? `<p class="text-sm font-semibold text-amber-900">${escapeHtml(reminderText(reminder))}</p>` : ""}
       <div>
         <label for="stopTimeInput" class="block text-xs font-medium text-slate-700 mb-1">
-          ${onBreak ? "When did the break or your work really end?" : "When did you really finish?"}
+          ${onBreak ? tx("When did the break or your work really end?") : tx("When did you really finish?")}
         </label>
         <input type="datetime-local" id="stopTimeInput" value="${localDateTimeInputValue(onBreak ? currentShift.breakStart : Date.now())}"
           class="block w-full min-h-[44px] rounded-xl border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white focus:ring-2 focus:ring-primary focus:outline-none" />
       </div>
       <div class="flex flex-wrap gap-2">
-        ${onBreak ? `<button type="button" onclick="stopTimerAt('break')" class="${button} bg-white hover:bg-slate-100 text-slate-700 border border-slate-300">Break ended then</button>` : ""}
-        <button type="button" onclick="stopTimerAt('shift')" class="${button} bg-primary hover:bg-primary/90 text-white">${onBreak ? "Finished work then" : "Clock out at that time"}</button>
-        <button type="button" onclick="${reminder ? "dismissTimerReminder()" : "toggleStopTimeForm()"}" class="${button} text-slate-600 hover:bg-slate-100">${reminder ? "The timer is right" : "Cancel"}</button>
+        ${onBreak ? `<button type="button" onclick="stopTimerAt('break')" class="${button} bg-white hover:bg-slate-100 text-slate-700 border border-slate-300">${tx("Break ended then")}</button>` : ""}
+        <button type="button" onclick="stopTimerAt('shift')" class="${button} bg-primary hover:bg-primary/90 text-white">${onBreak ? tx("Finished work then") : tx("Clock out at that time")}</button>
+        <button type="button" onclick="${reminder ? "dismissTimerReminder()" : "toggleStopTimeForm()"}" class="${button} text-slate-600 hover:bg-slate-100">${reminder ? tx("The timer is right") : tx("Cancel")}</button>
       </div>
     </div>`;
 }
@@ -201,26 +218,26 @@ function stopTimerAt(what) {
   const breakStart = currentShift.breakStart ? getMsTimestamp(currentShift.breakStart) : null;
   let at = new Date(input.value).getTime();
   if (!Number.isFinite(at)) {
-    setFieldError(input, "Enter a date and time.");
+    setFieldError(input, tx("Enter a date and time."));
     return;
   }
   // The field has no seconds: an untouched "break started" value means the
   // exact moment, not up to 59 seconds before it.
   if (breakStart && input.value === localDateTimeInputValue(breakStart)) at = breakStart;
   if (at > now) {
-    setFieldError(input, "That's in the future.");
+    setFieldError(input, tx("That's in the future."));
     return;
   }
 
   if (what === "break") {
     if (!breakStart || at <= breakStart) {
-      setFieldError(input, `The break started at ${formatReminderTime(breakStart)}. Enter a later time.`);
+      setFieldError(input, tx("The break started at {time}. Enter a later time.", { time: formatReminderTime(breakStart) }));
       return;
     }
     endBreak(at);
   } else {
     if (at - startMs <= (Number(currentShift.totalBreakMs) || 0)) {
-      setFieldError(input, `The shift started at ${formatReminderTime(startMs)}, so that leaves no work time.`);
+      setFieldError(input, tx("The shift started at {time}, so that leaves no work time.", { time: formatReminderTime(startMs) }));
       return;
     }
     clockOut(at);
@@ -241,10 +258,10 @@ function renderReminderSettings() {
     </div>`;
   box.innerHTML = `
     <div class="grid grid-cols-2 gap-3">
-      ${field("breakMinutes", "Break longer than (min)", s.breakMinutes, 5)}
-      ${field("shiftHours", "Work longer than (hours)", s.shiftHours, 0.5)}
+      ${field("breakMinutes", tx("Break longer than (min)"), s.breakMinutes, 5)}
+      ${field("shiftHours", tx("Work longer than (hours)"), s.shiftHours, 0.5)}
     </div>
-    <p class="text-xs text-slate-500 mt-1">Warns you if a timer looks forgotten. 0 turns a warning off. Set separately on each device.</p>
+    <p class="text-xs text-slate-500 mt-1">${tx("Warns you if a timer looks forgotten. 0 turns a warning off. Set separately on each device.")}</p>
     <div id="phoneAlerts"></div>`;
   renderPhoneAlerts();
 }
@@ -262,28 +279,28 @@ function phoneAlertsHtml() {
   const off = busy ? "disabled" : "";
   let body;
   if (!signedIn) {
-    body = `<p class="text-xs text-slate-500">Sign in under Cloud Sync to get a notification even when the app is closed.</p>`;
+    body = `<p class="text-xs text-slate-500">${tx("Sign in under Cloud Sync to get a notification even when the app is closed.")}</p>`;
   } else if (status === "install") {
-    body = `<p class="text-xs text-slate-500">Add WorkLog Pro to your Home Screen and open it from there to turn on notifications.</p>`;
+    body = `<p class="text-xs text-slate-500">${tx("Add WorkLog Pro to your Home Screen and open it from there to turn on notifications.")}</p>`;
   } else if (status === "unsupported") {
-    body = `<p class="text-xs text-slate-500">This browser doesn't support notifications.</p>`;
+    body = `<p class="text-xs text-slate-500">${tx("This browser doesn't support notifications.")}</p>`;
   } else if (status === "blocked") {
-    body = `<p class="text-xs text-slate-500">Notifications are blocked. Allow them for WorkLog Pro in your phone's settings, then reopen the app.</p>`;
+    body = `<p class="text-xs text-slate-500">${tx("Notifications are blocked. Allow them for WorkLog Pro in your phone's settings, then reopen the app.")}</p>`;
   } else if (status === "on") {
     body = `
-      <p class="text-xs text-slate-500">On. You'll get a notification when a timer passes these limits, even with the app closed.</p>
+      <p class="text-xs text-slate-500">${tx("On. You'll get a notification when a timer passes these limits, even with the app closed.")}</p>
       <div class="flex flex-wrap gap-2">
-        <button type="button" ${off} onclick="testPhoneAlerts()" class="${button} bg-white hover:bg-slate-100 text-slate-700 border border-slate-300">Send a test</button>
-        <button type="button" ${off} onclick="disablePhoneAlerts()" class="${button} text-slate-600 hover:bg-slate-100">Turn off</button>
+        <button type="button" ${off} onclick="testPhoneAlerts()" class="${button} bg-white hover:bg-slate-100 text-slate-700 border border-slate-300">${tx("Send a test")}</button>
+        <button type="button" ${off} onclick="disablePhoneAlerts()" class="${button} text-slate-600 hover:bg-slate-100">${tx("Turn off")}</button>
       </div>`;
   } else {
     body = `
-      <p class="text-xs text-slate-500">Get a notification when a timer passes these limits, even with the app closed.</p>
-      <button type="button" ${off} onclick="enablePhoneAlerts()" class="${button} w-full bg-primary hover:bg-primary/90 text-white">Turn on notifications</button>`;
+      <p class="text-xs text-slate-500">${tx("Get a notification when a timer passes these limits, even with the app closed.")}</p>
+      <button type="button" ${off} onclick="enablePhoneAlerts()" class="${button} w-full bg-primary hover:bg-primary/90 text-white">${tx("Turn on notifications")}</button>`;
   }
   return `
     <div class="mt-3 pt-3 border-t border-slate-200 space-y-3">
-      <p class="text-xs font-medium text-slate-700">Phone notifications</p>
+      <p class="text-xs font-medium text-slate-700">${tx("Phone notifications")}</p>
       ${body}
       ${message ? `<p role="status" class="text-xs ${isError ? "text-destructive" : "text-accent"}">${escapeHtml(message)}</p>` : ""}
     </div>`;
@@ -303,7 +320,7 @@ async function runPhoneAlerts(action) {
     phoneAlerts.message = (await action(window.platformAdapter.push, window.backend.push)) || "";
   } catch (err) {
     console.error("WorkLog Pro: phone notifications:", err);
-    phoneAlerts.message = err.message || "That didn't work. Please try again.";
+    phoneAlerts.message = tx(err.message || "That didn't work. Please try again.");
     phoneAlerts.isError = true;
   }
   phoneAlerts.busy = false;
@@ -325,14 +342,14 @@ function enablePhoneAlerts() {
     if (phoneAlerts.status === "blocked") return "";
     await registerPhoneAlerts(device, server);
     phoneAlerts.status = "on";
-    return "Notifications are on.";
+    return tx("Notifications are on.");
   });
 }
 
 function testPhoneAlerts() {
   return runPhoneAlerts(async (device, server) => {
     await server.test(await registerPhoneAlerts(device, server));
-    return "Sent. It should arrive in a few seconds.";
+    return tx("Sent. It should arrive in a few seconds.");
   });
 }
 
@@ -343,7 +360,7 @@ function disablePhoneAlerts() {
     const endpoint = await device.unsubscribe();
     phoneAlerts.status = "off";
     if (endpoint) await server.unsubscribe(endpoint).catch(() => {});
-    return "Notifications are off.";
+    return tx("Notifications are off.");
   });
 }
 
