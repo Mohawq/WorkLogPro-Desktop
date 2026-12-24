@@ -176,16 +176,9 @@
         const emptyState = document.getElementById("emptyState");
         const activeLogs = getActiveLogs();
 
-        tbody.innerHTML = "";
+        emptyState.classList.toggle("hidden", activeLogs.length > 0);
 
-        if (activeLogs.length === 0) {
-          emptyState.classList.remove("hidden");
-          return;
-        }
-
-        emptyState.classList.add("hidden");
-
-        activeLogs.forEach((log) => {
+        renderHistory("logs", tbody, activeLogs, (log) => {
           const startObj = new Date(log.startTimeISO);
           const endObj = new Date(log.endTimeISO);
 
@@ -250,7 +243,7 @@
                         </div>
                     </td>
                 `;
-          tbody.appendChild(tr);
+          return tr;
         });
       }
 
@@ -541,6 +534,7 @@
               notes: notesVal || "Manual Entry",
             };
             stampAndSync("logs", logs[index]);
+            showInHistory("logs", logs[index]);
           }
         } else {
           const newLog = {
@@ -556,6 +550,7 @@
           };
           stampAndSync("logs", newLog);
           logs.unshift(newLog);
+          showInHistory("logs", newLog);
         }
 
         consolidateDailyLogs();
@@ -669,6 +664,7 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
         const finish = () => {
           stampAndSync("expenses", newExpense);
           expenses.unshift(newExpense);
+          showInHistory("expenses", newExpense);
           saveExpenses();
           renderUI();
           toggleExpenseModal();
@@ -706,16 +702,9 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
         const emptyState = document.getElementById("emptyExpensesState");
         const activeExpenses = getActiveExpenses();
 
-        tbody.innerHTML = "";
+        emptyState.classList.toggle("hidden", activeExpenses.length > 0);
 
-        if (activeExpenses.length === 0) {
-          emptyState.classList.remove("hidden");
-          return;
-        }
-
-        emptyState.classList.add("hidden");
-
-        activeExpenses.forEach((item) => {
+        renderHistory("expenses", tbody, activeExpenses, (item) => {
           const tr = document.createElement("tr");
           tr.className = "hover:bg-slate-50/80 transition";
 
@@ -741,7 +730,7 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
                         </button>
                     </td>
                 `;
-          tbody.appendChild(tr);
+          return tr;
         });
       }
 

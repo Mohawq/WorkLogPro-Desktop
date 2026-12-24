@@ -57,7 +57,8 @@
 // xlsx.js and reminders.js.
 // v35: phone notifications (push.js, reminders.js, backend-cloudflare.js).
 // v36: invoice due dates and payment details.
-const CACHE_NAME = "worklogpro-shell-v36";
+// v37: history search and month groups (history.js, ui.js, invoicing.js).
+const CACHE_NAME = "worklogpro-shell-v37";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
@@ -91,6 +92,7 @@ const SHELL_ASSETS = [
   "./core/invoicing.js",
   "./core/xlsx.js",
   "./core/reports.js",
+  "./core/history.js",
   "./core/reminders.js",
   "./core/ui.js",
 ];

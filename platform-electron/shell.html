@@ -1855,6 +1855,7 @@
     <script src="../core/invoicing.js"></script>
     <script src="../core/xlsx.js"></script>
     <script src="../core/reports.js"></script>
+    <script src="../core/history.js"></script>
     <script src="../core/reminders.js"></script>
     <script src="../core/ui.js"></script>
 
@@ -1921,7 +1922,7 @@
         const tbody = document.getElementById(cfg.tbodyId);
         const badge = document.getElementById(name + "Count");
         if (!tbody || !badge) return;
-        const n = tbody.children.length;
+        const n = Number(tbody.dataset.count) || 0;
         badge.textContent = n + " " + (n === 1 ? cfg.one : cfg.many);
         badge.classList.toggle("hidden", n === 0);
       }
@@ -1938,7 +1939,7 @@
           if (tbody) {
             new MutationObserver(() => updateSectionCount(name)).observe(
               tbody,
-              { childList: true },
+              { attributeFilter: ["data-count"] },
             );
             updateSectionCount(name);
           }
