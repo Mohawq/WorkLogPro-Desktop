@@ -15,6 +15,14 @@ contextBridge.exposeInMainWorld('stateBackupAPI', {
   load: () => ipcRenderer.invoke('state-backup-load'),
 });
 
+// Tray timer state, tray menu clicks and the forgotten-timer notification
+// (core/reminders.js, via window.platformAdapter).
+contextBridge.exposeInMainWorld('trayAPI', {
+  setTimerStatus: (status) => ipcRenderer.send('timer-status', status),
+  notify: (message) => ipcRenderer.send('notify', message),
+  onAction: (callback) => ipcRenderer.on('tray-action', (event, action) => callback(action)),
+});
+
 // alert()/confirm() replacements (shell.html swaps them in). Synchronous on
 // purpose, like the originals: core/ code reads confirm()'s answer inline.
 contextBridge.exposeInMainWorld('dialogAPI', {

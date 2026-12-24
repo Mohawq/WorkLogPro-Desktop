@@ -21,38 +21,11 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="WorkLog Pro" />
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Design tokens — see docs/design-tokens.md for the full rationale.
-         Approved palette: primary/secondary/accent/destructive are the
-         only new custom colors; background/foreground/most semantic
-         colors already matched Tailwind's stock slate-50/slate-900/
-         emerald-600/blue-600 exactly, so those keep using the native
-         classes instead of adding redundant aliases. -->
-    <script>
-      tailwind.config = {
-        theme: {
-          extend: {
-            colors: {
-              primary: "#1E3A5F",
-              secondary: "#2563EB",
-              accent: "#059669",
-              destructive: "#DC2626",
-            },
-          },
-        },
-      };
-    </script>
-    <!-- FontAwesome Icons -->
-    <link
-      rel="stylesheet"
-      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
-    />
-    <!-- Public Sans -->
-    <link
-      href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@300;400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <!-- Styling, icons and font are all local (styles/), so the app looks
+         right with no internet. app.css is generated: after changing
+         Tailwind classes run `npm run css`. It's linked after the inline
+         <style> below, the same order the Tailwind CDN script produced. -->
+    <link rel="stylesheet" href="./styles/fontawesome.css" />
     <style>
       body {
         font-family: "Public Sans", sans-serif;
@@ -253,6 +226,7 @@
         }
       }
     </style>
+    <link rel="stylesheet" href="./styles/app.css" />
   </head>
   <body class="bg-slate-50 text-slate-800 min-h-screen"
   >
@@ -580,6 +554,16 @@
             </div>
           </div>
 
+          <!-- Forgotten-timer reminders — core/reminders.js -->
+          <div>
+            <h4
+              class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3"
+            >
+              Forgotten Timer
+            </h4>
+            <div id="reminderSettings"></div>
+          </div>
+
           <!-- Data -->
           <div>
             <h4
@@ -821,6 +805,10 @@
               <i class="fa-solid fa-pen text-xs"></i> Adjust start or break time
             </button>
           </div>
+
+          <!-- Forgotten-timer warning and "Forgot to stop the timer?" —
+               core/reminders.js -->
+          <div id="timerReminder"></div>
 
           <!-- Action Buttons -->
           <div class="space-y-3">
@@ -1070,6 +1058,11 @@
           </div>
         </div>
       </div>
+
+      <!-- Reports Tab — core/reports.js renders into #reportsRoot -->
+      <div id="tab-reports" class="hidden">
+        <div id="reportsRoot" class="space-y-5"></div>
+      </div>
     </main>
 
     <!-- Bottom Tab Bar: fixed, clears the home indicator via safe-bottom.
@@ -1078,7 +1071,7 @@
       id="bottomTabBar"
       class="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-30 safe-bottom"
     >
-      <div class="max-w-7xl mx-auto grid grid-cols-3">
+      <div class="max-w-7xl mx-auto grid grid-cols-4">
         <button
           type="button"
           data-tab="timer"
@@ -1105,6 +1098,15 @@
         >
           <i class="fa-solid fa-file-invoice text-lg"></i>
           <span class="text-xs">Invoices</span>
+        </button>
+        <button
+          type="button"
+          data-tab="reports"
+          onclick="showTab('reports')"
+          class="tab-btn flex flex-col items-center justify-center gap-1 py-2.5"
+        >
+          <i class="fa-solid fa-chart-column text-lg"></i>
+          <span class="text-xs">Reports</span>
         </button>
       </div>
     </nav>
@@ -1907,6 +1909,9 @@
     <script src="./core/projects.js"></script>
     <script src="./core/shift-tracking.js"></script>
     <script src="./core/invoicing.js"></script>
+    <script src="./core/xlsx.js"></script>
+    <script src="./core/reports.js"></script>
+    <script src="./core/reminders.js"></script>
     <script src="./core/ui.js"></script>
 
     <!-- Web platform adapter — the ONLY place platform-specific wiring

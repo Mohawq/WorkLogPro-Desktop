@@ -1,5 +1,5 @@
 /* STREAMING_CHUNK:Defining Electron main process window management */
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, crashReporter } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, crashReporter, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -24,6 +24,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
   return;
 }
+
+// Windows shows notifications only for an app id that matches the installed
+// shortcut's (package.json build.appId).
+if (process.platform === 'win32') app.setAppUserModelId('com.worklogpro.app');
 
 let win = null;
 let tray = null;
@@ -119,8 +123,56 @@ icon = nativeImage.createEmpty();
 tray = new Tray(icon);
 tray.setToolTip('WorkLog Pro - Time Tracker');
 
-// Context menu when you right-click the system tray icon
-const contextMenu = Menu.buildFromTemplate([
+updateTray({ state: 'off', canClockIn: false });
+
+// Left-clicking the system tray icon toggles the window view
+tray.on('click', () => {
+if (win.isVisible()) {
+win.hide();
+} else {
+win.show();
+win.focus();
+}
+});
+}
+
+// Right-click menu and tooltip for the timer state the page last reported.
+// Rebuilt only when it changes: replacing the menu closes it if it's open.
+let trayStatusKey = null;
+
+function updateTray(status) {
+if (!tray || tray.isDestroyed()) return;
+const state = ['off', 'working', 'break'].includes(status.state) ? status.state : 'off';
+const project = String(status.project || '').slice(0, 40);
+const worked = String(status.worked || '').slice(0, 20);
+
+// Windows cuts a tooltip at 127 characters.
+tray.setToolTip(
+state === 'off'
+? 'WorkLog Pro - Clocked out'
+: `WorkLog Pro - ${state === 'break' ? 'On break' : 'Working'}, ${worked} worked${project ? ` (${project})` : ''}`
+);
+
+const key = JSON.stringify([state, project, Boolean(status.canClockIn)]);
+if (key === trayStatusKey) return;
+trayStatusKey = key;
+
+const action = (label, name, enabled = true) => ({
+label,
+enabled,
+click: () => {
+if (win && !win.isDestroyed()) win.webContents.send('tray-action', name);
+}
+});
+const clockItems = {
+off: [action(project ? `Clock In (${project.replace(/&/g, '&&')})` : 'Clock In', 'clock-in', Boolean(status.canClockIn))],
+working: [action('Start Break', 'start-break'), action('Clock Out', 'clock-out')],
+break: [action('End Break', 'end-break'), action('Clock Out', 'clock-out')]
+}[state];
+
+tray.setContextMenu(Menu.buildFromTemplate([
+...clockItems,
+{ type: 'separator' },
 {
 label: 'Open WorkLog Pro',
 click: () => {
@@ -136,20 +188,25 @@ isQuitting = true;
 app.quit();
 }
 }
-]);
-
-tray.setContextMenu(contextMenu);
-
-// Left-clicking the system tray icon toggles the window view
-tray.on('click', () => {
-if (win.isVisible()) {
-win.hide();
-} else {
-win.show();
-win.focus();
+]));
 }
+
+ipcMain.on('timer-status', (event, status) => updateTray(status || {}));
+
+// Kept until closed, or Windows' click event is lost to garbage collection.
+let notification = null;
+
+ipcMain.on('notify', (event, message) => {
+if (!Notification.isSupported()) return;
+const { title, body } = message || {};
+notification = new Notification({
+title: String(title || 'WorkLog Pro'),
+body: String(body || ''),
+icon: path.join(__dirname, '..', 'icon.png')
 });
-}
+notification.on('click', focusExistingWindow);
+notification.show();
+});
 
 // Automatic copy of wt_state in a plain file in userData, outside
 // Chromium's localStorage (core/storage.js's restoreStateFromBackupIfMissing()

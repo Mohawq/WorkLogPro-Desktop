@@ -97,6 +97,7 @@
         updateClock();
         setInterval(updateClock, 1000);
         renderUI();
+        initReminders();
 
         // Set default dates in inputs
         const today = localDateInputValue(new Date()); // local day, not UTC
@@ -165,6 +166,8 @@
         renderInvoiceHistory();
         renderSignatureSettings();
         renderAuthSettings();
+        renderReports();
+        checkTimer();
       }
 
       // Render shift logs table (active project only)

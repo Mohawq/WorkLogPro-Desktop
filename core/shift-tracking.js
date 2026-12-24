@@ -58,7 +58,12 @@
           const breakDurationText =
             document.getElementById("breakDurationText");
           if (breakDurationText)
-            breakDurationText.textContent = formatMs(accumulatedBreak, false);
+            // With hours from 1h on: mm:ss alone showed a forgotten 10h 36m
+            // break as "36:00".
+            breakDurationText.textContent = formatMs(
+              accumulatedBreak,
+              accumulatedBreak >= 60 * 60 * 1000,
+            );
         }
       }
 
@@ -118,9 +123,11 @@
         renderUI();
       }
 
-      function endBreak() {
+      // endedAtMs: when the break really ended, if it was forgotten
+      // (core/reminders.js's stopTimerAt(), which validates it). Now if omitted.
+      function endBreak(endedAtMs) {
         if (!currentShift || !currentShift.breakStart) return;
-        const breakDuration = Date.now() - currentShift.breakStart;
+        const breakDuration = (endedAtMs || Date.now()) - currentShift.breakStart;
         currentShift.totalBreakMs =
           (Number(currentShift.totalBreakMs) || 0) + breakDuration;
         currentShift.breakStart = null;
@@ -221,17 +228,20 @@
         closeEditBreakModal();
       }
 
-      function clockOut() {
+      // endedAtMs: when the shift really ended, if the timer was left running
+      // (core/reminders.js's stopTimerAt(), which validates it). Now if omitted.
+      function clockOut(endedAtMs) {
         if (!currentShift) return;
 
-        const now = Date.now();
+        const now = endedAtMs || Date.now();
         const startTime = getMsTimestamp(currentShift.startTime);
         const breakStart = currentShift.breakStart
           ? getMsTimestamp(currentShift.breakStart)
           : null;
         let totalBreak = Number(currentShift.totalBreakMs) || 0;
 
-        if (breakStart) {
+        // A break that started after the real end never counted.
+        if (breakStart && now > breakStart) {
           totalBreak += now - breakStart;
         }
 
