@@ -1589,6 +1589,7 @@
             return;
           }
 
+          showInHistory("invoices", snapshot);
           saveInvoiceRecord(snapshot, { exported: true });
           alert(`Invoice exported to:\n${result.filePath}`);
         } catch (err) {
@@ -1800,15 +1801,9 @@
           (inv) => inv.projectId === activeProjectId && inv.exported !== false,
         ).sort(compareInvoicesNewestFirst);
 
-        tbody.innerHTML = "";
+        emptyState.classList.toggle("hidden", activeInvoices.length > 0);
 
-        if (activeInvoices.length === 0) {
-          emptyState.classList.remove("hidden");
-          return;
-        }
-        emptyState.classList.add("hidden");
-
-        activeInvoices.forEach((inv) => {
+        renderHistory("invoices", tbody, activeInvoices, (inv) => {
           const clientFirstLine = (inv.clientDetails || "").split("\n")[0] || "—";
           const daysLate = invoiceDaysLate(inv);
           const statusBadge = inv.paid
@@ -1843,7 +1838,7 @@
               </div>
             </td>
           `;
-          tbody.appendChild(tr);
+          return tr;
         });
       }
 

@@ -34,6 +34,7 @@ const CORE_FILES = [
   "invoicing.js",
   "xlsx.js",
   "reports.js",
+  "history.js",
   "reminders.js",
   "ui.js",
 ];
@@ -75,6 +76,8 @@ function makeElement() {
     querySelector: () => null,
     querySelectorAll: () => [],
     focus() {},
+    contains: () => false,
+    closest: () => null,
     click() {},
   };
   return el;
