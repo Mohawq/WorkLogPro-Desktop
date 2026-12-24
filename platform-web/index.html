@@ -1926,6 +1926,9 @@
 
     <!-- Automatic wt_state backup copy in its own IndexedDB database. -->
     <script src="state-backup.js"></script>
+
+    <!-- Phone notifications while the app is closed. -->
+    <script src="push.js"></script>
     <script>
       window.platformAdapter = {
         // Shares a real PDF where the browser can share files (iPhone,
@@ -1935,6 +1938,8 @@
         // Automatic wt_state copy outside localStorage (state-backup.js).
         saveStateBackup: (data) => webSaveStateBackup(data),
         loadStateBackup: () => webLoadStateBackup(),
+        // Forgotten-timer notifications (push.js).
+        push: webPush,
       };
 
       // PWA installability + basic repeat-visit caching. No offline data

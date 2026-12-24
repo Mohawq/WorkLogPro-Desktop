@@ -347,6 +347,19 @@ class BackendError extends Error {
     return data.number;
   }
 
+  // Phone notifications for a forgotten timer (cloudflare/src/push.js).
+  // Optional part of the contract: core/reminders.js checks for `push`.
+  const push = {
+    async getKey() {
+      return (await request("GET", "/v1/push/key")).key;
+    },
+    // { endpoint, keys: { p256dh, auth }, breakMinutes, shiftHours }
+    subscribe: (subscription) => request("POST", "/v1/push/subscribe", subscription),
+    unsubscribe: (endpoint) => request("POST", "/v1/push/unsubscribe", { endpoint }),
+    mute: (key) => request("POST", "/v1/push/mute", { key }),
+    test: (endpoint) => request("POST", "/v1/push/test", { endpoint }),
+  };
+
   // ---------------------------------------------------------------
   // Live changes (the Worker's per-user Durable Object, realtime.js)
   // ---------------------------------------------------------------
@@ -505,5 +518,6 @@ class BackendError extends Error {
     subscribe,
     putReceipt,
     getReceipt,
+    push,
   };
 })();

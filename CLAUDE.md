@@ -85,6 +85,7 @@ WorkLogPro-Desktop/
 │   ├── index.html              # Entry point — named index.html, not shell.html, so Vercel serves it at "/"; loads core/*.js + pdf-export.js + mobile-nav.js
 │   ├── state-backup.js           # platformAdapter.saveStateBackup/loadStateBackup: the automatic wt_state copy in IndexedDB (section 4C)
 │   ├── mobile-nav.js             # Tab-switching (#tab-timer/#tab-expenses/#tab-invoices) + settings-sheet toggle — pure DOM show/hide, no state access
+│   ├── push.js                   # window.platformAdapter.push: this device's notification subscription — section 4O
 │   ├── pdf-export.js              # window.platformAdapter.exportPDF: phones share a real PDF (html2canvas + jsPDF), desktop browsers print — section 4J
 │   ├── build.js                    # Vercel build step: copies ../core/*.js + ../icon.png into platform-web/core/ + platform-web/icon.png (gitignored)
 │   ├── service-worker.js            # App-shell caching for PWA installability only — NOT an offline data-sync layer; storage.js is still plain localStorage
@@ -96,8 +97,8 @@ WorkLogPro-Desktop/
 ├── cloudflare/              # The Cloudflare Worker, the live backend (deployed by Workers Builds) — section 4K "Cloudflare backend"
 │   ├── schema.sql              # D1 schema: users/sessions/auth_attempts + the 5 data tables + invoice_counters
 │   ├── wrangler.toml            # Worker config (D1 binding, Durable Object, daily cron; SIGNUP_ALLOWLIST lives in the dashboard)
-│   ├── migrations/               # Hand-applied D1 changes for the live database (001: expense receipt columns)
-│   └── src/                      # worker.js (routes), auth.js (passwords, sessions, rate limits), data.js (contract items 1-10), realtime.js (UserHub Durable Object), receipts.js (R2 receipt files), http.js
+│   ├── migrations/               # Hand-applied D1 changes for the live database (001: expense receipt columns, 002: phone notifications)
+│   └── src/                      # worker.js (routes), auth.js (passwords, sessions, rate limits), data.js (contract items 1-10), realtime.js (UserHub Durable Object), receipts.js (R2 receipt files), push.js (phone notifications), http.js
 ├── tests/                   # Plain-Node tests (npm test) — run.js, helpers/load-core.js, helpers/fake-backend.js (in-memory server + two-device harness), *.test.js; see "Tests" in section 2
 ├── migrations/              # Hand-applied Supabase SQL, audit record only (001–004 predate this folder and aren't in the repo)
 │   ├── 005_realtime_sync.sql   # Realtime publication + server_updated_at pull cursor — section 4K
@@ -443,9 +444,13 @@ module.exports = {
 
 `core/reminders.js`, because the history had breaks of 638 and 173 minutes. `checkTimer()` runs every 30s and after every `renderUI()`:
 
-- **Warning** in the Shift Tracker card (`#timerReminder`) once a break passes 60 min or work passes 8h. The limits are editable in Settings (`#reminderSettings`), stored per device in the localStorage key `wt_ui_reminders` (not a `wt_state` field, never synced). Desktop also gets a Windows notification, hourly, at most three per break/shift. The phone has no notification while the app is closed: that needs Web Push from the Worker, not built.
+- **Warning** in the Shift Tracker card (`#timerReminder`) once a break passes 60 min or work passes 8h. The limits are editable in Settings (`#reminderSettings`), stored per device in the localStorage key `wt_ui_reminders` (not a `wt_state` field, never synced). Desktop also gets a Windows notification, hourly, at most three per break/shift. The phone gets its notification from the server, below.
 - **"Forgot to stop the timer?"** ends the break or shift at a past time: `stopTimerAt()` validates it, then calls `endBreak(atMs)` / `clockOut(atMs)`, whose optional argument is the real end. Finishing before the running break began drops that break. The box is only rebuilt when its content changes, so a background sync can't wipe a time being typed.
 - **Tray**: `window.platformAdapter.setTimerStatus()` feeds `updateTray()` in `main.js` (tooltip with time worked, menu with Clock In / Start Break / End Break / Clock Out). Menu clicks come back as `tray-action` and run the normal `core/` functions. Both adapter methods (`notify`, `setTimerStatus`) are optional and exist only in the Electron shell (`window.trayAPI`).
+- **Phone notifications with the app closed** (Web Push, `cloudflare/src/push.js`). A second cron (every 5 min) finds running shifts past the limits their device registered, with the same rules as `getTimerReminder()` and the same `break:<ms>`/`shift:<ms>` keys: change both together. Settings has the switch (`#phoneAlerts`), through `window.platformAdapter.push` (`platform-web/push.js`, web only) and `window.backend.push`. "The timer is right" on any device mutes that break/shift on the phone. `requestPermission()` must stay the first thing the tap does, or iPhone refuses. On iPhone it only works from the Home Screen icon (iOS 16.4+).
+  - Tables `push_subscriptions` and `push_keys` (`cloudflare/migrations/002_push.sql`, applied by hand before merging). A subscription belongs to the session that registered it, so signing out stops it. The server's key pair is made on first use and kept in D1, so there's no secret to configure. If that row is ever deleted, devices re-subscribe the next time the app opens.
+  - The Worker only posts to known push hosts (`PUSH_HOSTS`), since the endpoint comes from the client. The push carries only the kind and time; the service worker writes the text in the phone's own time zone.
+  - Tests: `tests/push.test.js` (includes the RFC 8291 example).
 
 ## 5. Rules for Claude Code
 

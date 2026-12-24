@@ -17,9 +17,10 @@ database_id = "e00508d3-6ca8-43ec-938e-33ce1a1067f0"
 # the repo is public.
 
 # Daily purge of week-old soft-deletes, expired sessions and old
-# rate-limit counters (03:15 UTC).
+# rate-limit counters (03:15 UTC), and every 5 minutes the forgotten-timer
+# check that sends phone notifications (cloudflare/src/push.js).
 [triggers]
-crons = ["15 3 * * *"]
+crons = ["15 3 * * *", "*/5 * * * *"]
 
 # Realtime: one UserHub Durable Object per user (cloudflare/src/realtime.js).
 # SQLite-backed, which is what the Workers Free plan allows. It stores

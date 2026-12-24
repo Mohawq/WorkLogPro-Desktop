@@ -1,13 +1,15 @@
 // core/reminders.js — catches a timer that was left running (2026-12-24:
-// the history had breaks of 638 and 173 minutes). Three parts:
+// the history had breaks of 638 and 173 minutes). The parts:
 //  - a warning in the Shift Tracker card once a break or shift runs past the
 //    limits set in Settings, plus a system notification where the shell
-//    offers one (window.platformAdapter.notify, desktop only today);
+//    offers one (window.platformAdapter.notify, desktop only);
 //  - "Forgot to stop the timer?", which ends the break or the shift at a
 //    time in the past instead of now;
 //  - the running timer's state for the desktop tray
 //    (window.platformAdapter.setTimerStatus).
-// Both adapter methods are optional: a shell without them just shows the
+//  - on the phone, a notification from the server while the app is closed
+//    (cloudflare/src/push.js; window.platformAdapter.push, web only).
+// All adapter methods are optional: a shell without them just shows the
 // card.
 
 // Limits live in their own localStorage key, per device: like
@@ -45,6 +47,7 @@ function saveReminderSetting(key, value) {
   }
   renderReminderSettings();
   checkTimer();
+  refreshPhoneAlerts();
 }
 
 // Time worked so far in the running shift, breaks taken out.
@@ -120,6 +123,10 @@ function checkTimer(now = Date.now()) {
 function dismissTimerReminder() {
   const reminder = getTimerReminder();
   reminderHidden = reminder ? reminder.key : null;
+  // Stops the phone's notifications about it too, from whichever device.
+  if (reminder && window.backend && window.backend.push && phoneAlerts.signedIn) {
+    window.backend.push.mute(reminder.key).catch(() => {});
+  }
   stopTimeFormOpen = false;
   renderTimerReminder();
 }
@@ -237,10 +244,130 @@ function renderReminderSettings() {
       ${field("breakMinutes", "Break longer than (min)", s.breakMinutes, 5)}
       ${field("shiftHours", "Work longer than (hours)", s.shiftHours, 0.5)}
     </div>
-    <p class="text-xs text-slate-500 mt-1">Warns you if a timer looks forgotten. 0 turns a warning off. Set separately on each device.</p>`;
+    <p class="text-xs text-slate-500 mt-1">Warns you if a timer looks forgotten. 0 turns a warning off. Set separately on each device.</p>
+    <div id="phoneAlerts"></div>`;
+  renderPhoneAlerts();
+}
+
+// --- Phone notifications while the app is closed ------------------------
+
+// status: "off" | "on" | "blocked" (refused in the phone's settings) |
+// "install" (iPhone: only works from the Home Screen icon) | "unsupported"
+const phoneAlerts = { status: "off", signedIn: false, busy: false, message: "", isError: false };
+
+function phoneAlertsHtml() {
+  if (!(window.platformAdapter && window.platformAdapter.push) || !(window.backend && window.backend.push)) return "";
+  const { status, signedIn, busy, message, isError } = phoneAlerts;
+  const button = "min-h-[44px] px-4 py-2 text-sm font-semibold rounded-xl transition disabled:opacity-50";
+  const off = busy ? "disabled" : "";
+  let body;
+  if (!signedIn) {
+    body = `<p class="text-xs text-slate-500">Sign in under Cloud Sync to get a notification even when the app is closed.</p>`;
+  } else if (status === "install") {
+    body = `<p class="text-xs text-slate-500">Add WorkLog Pro to your Home Screen and open it from there to turn on notifications.</p>`;
+  } else if (status === "unsupported") {
+    body = `<p class="text-xs text-slate-500">This browser doesn't support notifications.</p>`;
+  } else if (status === "blocked") {
+    body = `<p class="text-xs text-slate-500">Notifications are blocked. Allow them for WorkLog Pro in your phone's settings, then reopen the app.</p>`;
+  } else if (status === "on") {
+    body = `
+      <p class="text-xs text-slate-500">On. You'll get a notification when a timer passes these limits, even with the app closed.</p>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" ${off} onclick="testPhoneAlerts()" class="${button} bg-white hover:bg-slate-100 text-slate-700 border border-slate-300">Send a test</button>
+        <button type="button" ${off} onclick="disablePhoneAlerts()" class="${button} text-slate-600 hover:bg-slate-100">Turn off</button>
+      </div>`;
+  } else {
+    body = `
+      <p class="text-xs text-slate-500">Get a notification when a timer passes these limits, even with the app closed.</p>
+      <button type="button" ${off} onclick="enablePhoneAlerts()" class="${button} w-full bg-primary hover:bg-primary/90 text-white">Turn on notifications</button>`;
+  }
+  return `
+    <div class="mt-3 pt-3 border-t border-slate-200 space-y-3">
+      <p class="text-xs font-medium text-slate-700">Phone notifications</p>
+      ${body}
+      ${message ? `<p role="status" class="text-xs ${isError ? "text-destructive" : "text-accent"}">${escapeHtml(message)}</p>` : ""}
+    </div>`;
+}
+
+// Its own box, so an update arriving late can't wipe a limit being typed.
+function renderPhoneAlerts() {
+  const box = document.getElementById("phoneAlerts");
+  if (box) box.innerHTML = phoneAlertsHtml();
+}
+
+async function runPhoneAlerts(action) {
+  if (phoneAlerts.busy) return;
+  Object.assign(phoneAlerts, { busy: true, message: "", isError: false });
+  renderPhoneAlerts();
+  try {
+    phoneAlerts.message = (await action(window.platformAdapter.push, window.backend.push)) || "";
+  } catch (err) {
+    console.error("WorkLog Pro: phone notifications:", err);
+    phoneAlerts.message = err.message || "That didn't work. Please try again.";
+    phoneAlerts.isError = true;
+  }
+  phoneAlerts.busy = false;
+  renderPhoneAlerts();
+}
+
+// Subscribes this device (or finds its subscription) and tells the server
+// its limits.
+async function registerPhoneAlerts(device, server) {
+  const subscription = await device.subscribe(await server.getKey());
+  await server.subscribe({ ...subscription, ...getReminderSettings() });
+  return subscription.endpoint;
+}
+
+function enablePhoneAlerts() {
+  return runPhoneAlerts(async (device, server) => {
+    // First, straight from the tap: iPhone refuses to ask later.
+    phoneAlerts.status = await device.requestPermission();
+    if (phoneAlerts.status === "blocked") return "";
+    await registerPhoneAlerts(device, server);
+    phoneAlerts.status = "on";
+    return "Notifications are on.";
+  });
+}
+
+function testPhoneAlerts() {
+  return runPhoneAlerts(async (device, server) => {
+    await server.test(await registerPhoneAlerts(device, server));
+    return "Sent. It should arrive in a few seconds.";
+  });
+}
+
+function disablePhoneAlerts() {
+  return runPhoneAlerts(async (device, server) => {
+    // The device's own subscription goes first: with it gone nothing can
+    // arrive, even if the server can't be reached.
+    const endpoint = await device.unsubscribe();
+    phoneAlerts.status = "off";
+    if (endpoint) await server.unsubscribe(endpoint).catch(() => {});
+    return "Notifications are off.";
+  });
+}
+
+// At launch, after signing in or out and when a limit changes: shows the
+// real state, and keeps the server's copy (limits, session) current.
+async function refreshPhoneAlerts() {
+  const device = window.platformAdapter && window.platformAdapter.push;
+  const server = window.backend && window.backend.push;
+  if (!server) return;
+  try {
+    phoneAlerts.signedIn = Boolean(await window.backend.auth.getSession());
+    if (!device) return;
+    phoneAlerts.status = await device.status();
+    if (phoneAlerts.signedIn && phoneAlerts.status === "on") await registerPhoneAlerts(device, server);
+  } catch (err) {
+    console.warn("WorkLog Pro: couldn't refresh phone notifications:", err);
+  } finally {
+    renderPhoneAlerts();
+  }
 }
 
 function initReminders() {
+  refreshPhoneAlerts();
+  if (window.backend && window.backend.push) window.backend.auth.onChange(() => refreshPhoneAlerts());
   renderReminderSettings();
   checkTimer();
   setInterval(() => checkTimer(), REMINDER_CHECK_MS);
