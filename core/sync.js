@@ -681,6 +681,8 @@ function invoiceToParams(record) {
       meta: {
         clientDetails: record.clientDetails || "",
         dateIssued: record.dateIssued || "",
+        dueDate: record.dueDate ?? null,
+        paymentDetails: record.paymentDetails ?? null,
         businessName: record.businessName || "",
         isProductInvoice: !!record.isProductInvoice,
         productAmountMode: record.productAmountMode || "calculated",
@@ -757,6 +759,10 @@ function applyInvoiceRow(row) {
     clientDetails: meta.clientDetails || "",
     businessName: meta.businessName || businessName,
     dateIssued: meta.dateIssued || "",
+    // null/absent = the sender never had one (an older app version), so the
+    // local value stays. "" = deliberately emptied.
+    dueDate: meta.dueDate ?? (existing ? existing.dueDate ?? null : null),
+    paymentDetails: meta.paymentDetails ?? (existing ? existing.paymentDetails ?? null : null),
     language: row.language || "en",
     isProductInvoice: !!meta.isProductInvoice,
     productAmountMode: meta.productAmountMode || "calculated",

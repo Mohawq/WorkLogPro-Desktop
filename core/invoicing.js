@@ -668,6 +668,10 @@
           expenseItems.push(buildProductInvoiceLineItem(rawDescription, amount));
         }
 
+        const dateIssued =
+          document.getElementById("invDateIssued").value ||
+          localDateInputValue(new Date());
+
         invoiceDraft = {
           savedInvoiceId: null,
           projectId: activeProjectId,
@@ -677,9 +681,9 @@
           clientDetails: document
             .getElementById("invClientDetails")
             .value.trim(),
-          dateIssued:
-            document.getElementById("invDateIssued").value ||
-            localDateInputValue(new Date()),
+          dateIssued,
+          dueDate: defaultDueDate(activeProjectId, dateIssued),
+          paymentDetails: defaultPaymentDetails(),
           language: "en",
           workItems,
           expenseItems,
@@ -709,6 +713,63 @@
         } finally {
           if (submitBtn) submitBtn.disabled = false;
         }
+      }
+
+      // ── Due date and payment details ──
+
+      const DEFAULT_PAYMENT_DAYS = 14;
+
+      // Whole days from one YYYY-MM-DD to another; NaN if either isn't one.
+      function daysBetween(fromDay, toDay) {
+        const utc = (day) => {
+          const m = String(day || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN;
+        };
+        return Math.round((utc(toDay) - utc(fromDay)) / 86400000);
+      }
+
+      // The newest sent invoice that has this field set (null = never set).
+      // Its value is what the next invoice starts with, so there's no
+      // separate setting to keep in sync.
+      function lastSentInvoiceWith(field, projectId) {
+        return invoices
+          .filter(
+            (inv) =>
+              inv.exported !== false &&
+              (inv[field] ?? null) !== null &&
+              (!projectId || inv.projectId === projectId),
+          )
+          .sort((a, b) => invoiceCreatedMs(b) - invoiceCreatedMs(a))[0];
+      }
+
+      // Same payment term as this project's last invoice, else 14 days.
+      // "" when that invoice was sent without a due date.
+      function defaultDueDate(projectId, dateIssued) {
+        const last = lastSentInvoiceWith("dueDate", projectId);
+        if (last && last.dueDate === "") return "";
+        const lastTerm = last ? daysBetween(last.dateIssued, last.dueDate) : NaN;
+        const days = lastTerm >= 0 ? lastTerm : DEFAULT_PAYMENT_DAYS;
+        const due = new Date(`${dateIssued}T12:00:00`);
+        due.setDate(due.getDate() + days);
+        return localDateInputValue(due);
+      }
+
+      // The same bank details go on every client's invoice.
+      function defaultPaymentDetails() {
+        const last = lastSentInvoiceWith("paymentDetails");
+        return last ? last.paymentDetails : "";
+      }
+
+      // Days past the due date: 1 or more = overdue, 0 or less = not yet,
+      // null = nothing to wait for (paid, never sent, or no due date).
+      function invoiceDaysLate(inv, now = new Date()) {
+        if (inv.paid || inv.exported === false || !inv.dueDate) return null;
+        const days = daysBetween(inv.dueDate, localDateInputValue(now));
+        return Number.isFinite(days) ? days : null;
+      }
+
+      function isInvoiceOverdue(inv, now) {
+        return invoiceDaysLate(inv, now) > 0;
       }
 
       // True when a Product Invoice's auto-generated line ("Services
@@ -755,6 +816,8 @@
           businessName: draft.businessName,
           clientDetails: draft.clientDetails,
           dateIssued: draft.dateIssued,
+          dueDate: draft.dueDate,
+          paymentDetails: draft.paymentDetails,
           // Rendering-only flag — generateInvoiceHTML() skips the
           // shift-derived work section when true. Doesn't affect which data
           // is stored (see workItems below, always populated in full).
@@ -797,6 +860,9 @@
         document.getElementById("pvInvoiceNumber").value =
           invoiceDraft.invoiceNumber;
         document.getElementById("pvDateIssued").value = invoiceDraft.dateIssued;
+        document.getElementById("pvDueDate").value = invoiceDraft.dueDate || "";
+        document.getElementById("pvPaymentDetails").value =
+          invoiceDraft.paymentDetails || "";
         document.getElementById("pvDiscount").value = invoiceDraft.discount;
 
         // Tells the user their auto-assigned number overrode whatever they
@@ -1131,7 +1197,16 @@
         invoiceDraft.invoiceNumber =
           document.getElementById("pvInvoiceNumber").value;
         invoiceDraft.dateIssued = document.getElementById("pvDateIssued").value;
+        // An older invoice that never had these stays "never set" (null)
+        // until something is typed.
+        const dueDate = document.getElementById("pvDueDate").value;
+        if (dueDate || (invoiceDraft.dueDate ?? null) !== null) invoiceDraft.dueDate = dueDate;
+        const paymentDetails = document.getElementById("pvPaymentDetails").value;
+        if (paymentDetails || (invoiceDraft.paymentDetails ?? null) !== null) {
+          invoiceDraft.paymentDetails = paymentDetails;
+        }
         renderInvoiceNumberClashHint();
+        renderDueDateHint();
 
         const snapshot = buildInvoiceSnapshot(invoiceDraft);
         const html = generateInvoiceHTML(snapshot, invoiceDraft.language);
@@ -1162,6 +1237,13 @@
             ? invoiceNumberClashMessage(value, clash)
             : "";
         setFieldError(input, message, null, { keepOnInput: true });
+        return message || null;
+      }
+
+      function renderDueDateHint() {
+        const early = daysBetween(invoiceDraft.dateIssued, invoiceDraft.dueDate) < 0;
+        const message = early ? "The due date is before the issue date." : "";
+        setFieldError(document.getElementById("pvDueDate"), message, null, { keepOnInput: true });
         return message || null;
       }
 
@@ -1250,6 +1332,14 @@
             </div>`
           : "";
 
+        const paymentSection = String(invoiceData.paymentDetails || "").trim()
+          ? `
+            <div class="payment-details">
+              <div class="label">${escapeHtmlForInvoice(t.paymentDetails)}</div>
+              <div class="details">${escapeHtmlForInvoice(invoiceData.paymentDetails.trim())}</div>
+            </div>`
+          : "";
+
         return `<!doctype html>
 <html lang="${lang}" dir="${dir}">
 <head>
@@ -1277,14 +1367,18 @@
   .meta { text-align: ${isRTL ? "left" : "right"}; font-size: 12px; color: #64748b; }
   .meta div { margin-bottom: 4px; }
   .bill-to { margin-bottom: 28px; }
-  .bill-to .label {
+  .payment-details { margin-top: 28px; break-inside: avoid; }
+  .bill-to .label, .payment-details .label {
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: #94a3b8;
     margin-bottom: 4px;
   }
-  .bill-to .details { font-size: 13px; color: #334155; white-space: pre-line; }
+  .bill-to .details, .payment-details .details { font-size: 13px; color: #334155; white-space: pre-line; }
+  /* Each line keeps its own direction, so an IBAN reads correctly on the
+     Arabic invoice too. */
+  .payment-details .details { unicode-bidi: plaintext; text-align: ${isRTL ? "right" : "left"}; }
   h2 {
     font-size: 13px;
     text-transform: uppercase;
@@ -1387,6 +1481,7 @@
     <div class="meta">
       <div><strong>${escapeHtmlForInvoice(t.invoiceNumber)}:</strong> ${escapeHtmlForInvoice(invoiceData.invoiceNumber)}</div>
       <div><strong>${escapeHtmlForInvoice(t.dateIssued)}:</strong> ${escapeHtmlForInvoice(invoiceData.dateIssued)}</div>
+      ${invoiceData.dueDate ? `<div><strong>${escapeHtmlForInvoice(t.dueDate)}:</strong> ${escapeHtmlForInvoice(invoiceData.dueDate)}</div>` : ""}
     </div>
   </div>
 
@@ -1403,6 +1498,8 @@
     ${invoiceData.discount ? `<div class="row"><span>${escapeHtmlForInvoice(t.discount)}</span><span>-$${invoiceData.discount.toFixed(2)}</span></div>` : ""}
     <div class="row grand"><span>${escapeHtmlForInvoice(t.total)}</span><span>$${invoiceData.total.toFixed(2)}</span></div>
   </div>
+
+  ${paymentSection}
 
   ${signatureSection}
 
@@ -1471,6 +1568,10 @@
             if (field && field.focus) field.focus();
             return;
           }
+          if (renderDueDateHint()) {
+            document.getElementById("pvDueDate").focus();
+            return;
+          }
 
           const snapshot = buildInvoiceSnapshot(invoiceDraft);
           const html = generateInvoiceHTML(snapshot, invoiceDraft.language);
@@ -1532,6 +1633,8 @@
           clientDetails: invoiceDraft.clientDetails,
           businessName: invoiceDraft.businessName,
           dateIssued: invoiceDraft.dateIssued,
+          dueDate: invoiceDraft.dueDate ?? null,
+          paymentDetails: invoiceDraft.paymentDetails ?? null,
           language: invoiceDraft.language,
           isProductInvoice: !!invoiceDraft.isProductInvoice,
           productAmountMode: invoiceDraft.productAmountMode || "calculated",
@@ -1678,6 +1781,11 @@
         return invoiceCreatedMs(b) - invoiceCreatedMs(a);
       }
 
+      function dueText(daysLate, dueDate) {
+        if (daysLate > 0) return `${daysLate} day${daysLate === 1 ? "" : "s"} late`;
+        return daysLate === 0 ? "Due today" : `Due ${escapeHtml(dueDate)}`;
+      }
+
       function renderInvoiceHistory() {
         const tbody = document.getElementById("invoiceHistoryBody");
         const emptyState = document.getElementById("emptyInvoiceState");
@@ -1702,9 +1810,16 @@
 
         activeInvoices.forEach((inv) => {
           const clientFirstLine = (inv.clientDetails || "").split("\n")[0] || "—";
+          const daysLate = invoiceDaysLate(inv);
           const statusBadge = inv.paid
             ? `<span class="px-2 py-1 text-xs rounded-lg font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">Paid</span>`
+            : daysLate > 0
+            ? `<span class="px-2 py-1 text-xs rounded-lg font-medium bg-rose-50 text-rose-700 border border-rose-200">Overdue</span>`
             : `<span class="px-2 py-1 text-xs rounded-lg font-medium bg-amber-50 text-amber-700 border border-amber-200">Outstanding</span>`;
+          const dueNote =
+            daysLate === null
+              ? ""
+              : `<div class="mt-1 text-xs ${daysLate > 0 ? "text-rose-700" : "text-slate-500"}">${dueText(daysLate, inv.dueDate)}</div>`;
           const tr = document.createElement("tr");
           tr.className = "hover:bg-slate-50/80 transition";
           tr.innerHTML = `
@@ -1713,7 +1828,7 @@
             <td class="px-6 py-4 whitespace-nowrap">${escapeHtml(inv.dateIssued || "")}</td>
             <td class="px-6 py-4 font-semibold text-emerald-600 whitespace-nowrap">$${(Number(inv.total) || 0).toFixed(2)}</td>
             <td class="px-6 py-4 whitespace-nowrap"><span class="px-2 py-1 text-xs rounded-lg font-medium bg-slate-100 text-slate-600">${inv.language === "ar" ? "AR" : "EN"}</span></td>
-            <td class="px-6 py-4 whitespace-nowrap">${statusBadge}</td>
+            <td class="px-6 py-4 whitespace-nowrap"><div>${statusBadge}${dueNote}</div></td>
             <td class="px-6 py-4 text-right whitespace-nowrap">
               <div class="flex items-center justify-end gap-1">
                 <button onclick="toggleInvoicePaid(${inv.id})" class="${inv.paid ? "text-emerald-600 hover:text-slate-500" : "text-slate-400 hover:text-emerald-600"} transition px-2 py-1" title="${inv.paid ? "Mark as Unpaid" : "Mark as Paid"}">
@@ -1762,6 +1877,8 @@
           businessName: inv.businessName || businessName,
           clientDetails: inv.clientDetails || "",
           dateIssued: inv.dateIssued,
+          dueDate: inv.dueDate ?? null,
+          paymentDetails: inv.paymentDetails ?? null,
           language: inv.language || "en",
           // Older saved invoices (before this feature existed) won't have
           // these fields — default to non-product-invoice behavior.

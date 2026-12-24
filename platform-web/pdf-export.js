@@ -149,7 +149,7 @@ function canSharePdfFiles() {
 // Vertical ranges (CSS px) that a page break must not cut through: table
 // rows, the header, totals lines, the signature block and the footer.
 function collectUnbreakableRanges(doc) {
-  const selector = "tr, .header, .totals > *, .totals, .signature-block, .footer, h1, h2, h3, p";
+  const selector = "tr, .header, .totals > *, .totals, .payment-details, .signature-block, .footer, h1, h2, h3, p";
   const ranges = [];
   doc.querySelectorAll(selector).forEach((el) => {
     const rect = el.getBoundingClientRect();
