@@ -25,6 +25,7 @@
          right with no internet. app.css is generated: after changing
          Tailwind classes run `npm run css`. It's linked after the inline
          <style> below, the same order the Tailwind CDN script produced. -->
+    <script src="./core/theme.js"></script>
     <link rel="stylesheet" href="./styles/fontawesome.css" />
     <style>
       body {
@@ -74,7 +75,7 @@
         color: #94a3b8;
       }
       .tab-btn.active {
-        color: #1e3a5f;
+        color: rgb(var(--line-primary));
       }
       .tab-btn.active span {
         font-weight: 700;
@@ -105,7 +106,7 @@
         }
         .stack-table tbody tr {
           padding: 14px 16px;
-          border-bottom: 1px solid #f1f5f9;
+          border-bottom: 1px solid rgb(var(--line-slate-100));
         }
         /* Month and year headings (core/history.js). */
         .stack-table tbody tr.history-period {
@@ -135,7 +136,7 @@
         .stack-table td:last-child {
           margin-top: 8px;
           padding-top: 10px !important;
-          border-top: 1px dashed #e2e8f0;
+          border-top: 1px dashed rgb(var(--line-slate-200));
         }
         .stack-table td:last-child::before {
           content: none;
@@ -404,7 +405,7 @@
                     id="signaturePreview"
                     src=""
                     alt="Signature preview"
-                    class="hidden h-10 max-w-[100px] object-contain border border-slate-200 rounded-lg bg-white p-1"
+                    class="hidden h-10 max-w-[100px] object-contain border border-slate-200 rounded-lg bg-paper p-1"
                   />
                   <span id="signatureEmptyLabel" class="text-xs text-slate-400"
                     >No signature uploaded</span
@@ -559,6 +560,16 @@
                 </div>
               </div>
             </div>
+          </div>
+
+          <!-- Light/dark — core/theme.js -->
+          <div>
+            <h4
+              class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3"
+            >
+              Appearance
+            </h4>
+            <div id="themeSettings"></div>
           </div>
 
           <!-- Forgotten-timer reminders — core/reminders.js -->
@@ -1865,7 +1876,7 @@
           >
             <iframe
               id="invoicePreviewFrame"
-              class="w-full h-full min-h-[500px] bg-white"
+              class="w-full h-full min-h-[500px] bg-paper"
               title="Invoice preview"
             ></iframe>
           </div>

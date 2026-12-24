@@ -58,7 +58,8 @@
 // v35: phone notifications (push.js, reminders.js, backend-cloudflare.js).
 // v36: invoice due dates and payment details.
 // v37: history search and month groups (history.js, ui.js, invoicing.js).
-const CACHE_NAME = "worklogpro-shell-v37";
+// v38: dark mode (theme.js, index.html, app.css).
+const CACHE_NAME = "worklogpro-shell-v38";
 
 // Paths are relative to this file's own location (platform-web/), matching
 // how index.html references core/*.js.
@@ -79,6 +80,7 @@ const SHELL_ASSETS = [
   "./styles/fonts/public-sans-latin-ext-wght-normal.woff2",
   "./vendor/html2canvas-1.4.1.min.js",
   "./vendor/jspdf-4.2.1.umd.min.js",
+  "./core/theme.js",
   "./core/state.js",
   "./core/storage.js",
   "./core/receipt-store.js",

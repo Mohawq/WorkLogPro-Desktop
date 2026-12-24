@@ -37,6 +37,9 @@ already has a native Tailwind class would only add a second name for
 the same thing — use `bg-slate-50` / `text-slate-900` (or `bg-slate-900`
 for a dark surface) directly.
 
+Dark mode: the shades that change are CSS variables with a light and a dark
+value in `styles/tailwind.input.css`. See section 4Q of CLAUDE.md.
+
 ### What was migrated, and what deliberately wasn't
 
 Migrated (mechanical, unambiguous, low-risk — all on light backgrounds):

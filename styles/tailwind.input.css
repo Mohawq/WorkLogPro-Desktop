@@ -4,6 +4,109 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Theme colors, as "R G B" for tailwind.config.js. The light values are
+   Tailwind's own. core/theme.js puts "dark" on <html>. */
+:root {
+  color-scheme: light;
+  --bg-white: 255 255 255;
+  --bg-primary: 30 58 95;
+  --text-destructive: 220 38 38;
+  --text-accent: 5 150 105;
+  --line-primary: 30 58 95;
+  --bg-slate-50: 248 250 252;
+  --bg-slate-100: 241 245 249;
+  --bg-slate-200: 226 232 240;
+  --bg-slate-300: 203 213 225;
+  --bg-indigo-50: 238 242 255;
+  --bg-indigo-100: 224 231 255;
+  --bg-emerald-50: 236 253 245;
+  --bg-amber-50: 255 251 235;
+  --bg-rose-50: 255 241 242;
+  --bg-red-50: 254 242 242;
+  --bg-blue-50: 239 246 255;
+  --text-slate-500: 100 116 139;
+  --text-slate-600: 71 85 105;
+  --text-slate-700: 51 65 85;
+  --text-slate-800: 30 41 59;
+  --text-indigo-500: 99 102 241;
+  --text-indigo-600: 79 70 229;
+  --text-indigo-700: 67 56 202;
+  --text-indigo-800: 55 48 163;
+  --text-emerald-600: 5 150 105;
+  --text-emerald-700: 4 120 87;
+  --text-amber-600: 217 119 6;
+  --text-amber-700: 180 83 9;
+  --text-amber-800: 146 64 14;
+  --text-amber-900: 120 53 15;
+  --text-rose-500: 244 63 94;
+  --text-rose-600: 225 29 72;
+  --text-rose-700: 190 18 60;
+  --text-purple-600: 147 51 234;
+  --text-blue-700: 29 78 216;
+  --line-slate-100: 241 245 249;
+  --line-slate-200: 226 232 240;
+  --line-slate-300: 203 213 225;
+  --line-indigo-200: 199 210 254;
+  --line-indigo-300: 165 180 252;
+  --line-emerald-200: 167 243 208;
+  --line-amber-200: 253 230 138;
+  --line-amber-300: 252 211 77;
+  --line-rose-200: 254 205 211;
+  --line-blue-300: 147 197 253;
+}
+html.dark {
+  color-scheme: dark;
+  --bg-white: 20 29 46;
+  --bg-primary: 42 84 134;
+  --text-destructive: 248 113 113;
+  --text-accent: 52 211 153;
+  --line-primary: 127 176 234;
+  --bg-slate-50: 11 18 32;
+  --bg-slate-100: 31 42 61;
+  --bg-slate-200: 43 57 80;
+  --bg-slate-300: 58 74 100;
+  --bg-indigo-50: 30 37 71;
+  --bg-indigo-100: 42 51 101;
+  --bg-emerald-50: 15 47 42;
+  --bg-amber-50: 51 39 15;
+  --bg-rose-50: 58 23 34;
+  --bg-red-50: 58 23 34;
+  --bg-blue-50: 22 41 77;
+  --text-slate-500: 163 177 198;
+  --text-slate-600: 180 192 208;
+  --text-slate-700: 203 213 225;
+  --text-slate-800: 226 232 240;
+  --text-indigo-500: 129 140 248;
+  --text-indigo-600: 165 180 252;
+  --text-indigo-700: 199 210 254;
+  --text-indigo-800: 224 231 255;
+  --text-emerald-600: 52 211 153;
+  --text-emerald-700: 110 231 183;
+  --text-amber-600: 251 191 36;
+  --text-amber-700: 252 211 77;
+  --text-amber-800: 253 230 138;
+  --text-amber-900: 253 230 138;
+  --text-rose-500: 251 113 133;
+  --text-rose-600: 251 113 133;
+  --text-rose-700: 253 164 175;
+  --text-purple-600: 216 180 254;
+  --text-blue-700: 147 197 253;
+  --line-slate-100: 31 42 61;
+  --line-slate-200: 43 57 80;
+  --line-slate-300: 71 88 114;
+  --line-indigo-200: 59 70 132;
+  --line-indigo-300: 100 112 196;
+  --line-emerald-200: 29 91 75;
+  --line-amber-200: 107 79 22;
+  --line-amber-300: 138 101 24;
+  --line-rose-200: 122 42 62;
+  --line-blue-300: 58 95 160;
+}
+/* Fields without a background class; :where() lets any class win. */
+:where(html.dark) :where(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  background-color: rgb(var(--bg-slate-50));
+}
+
 /* Public Sans (SIL Open Font License), variable weight. Arabic text falls
    back to the system font, as it did with Google Fonts. */
 @font-face {
