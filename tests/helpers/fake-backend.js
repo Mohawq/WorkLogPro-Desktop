@@ -141,13 +141,20 @@ function createFakeServer({
     return { applied: true, row: copy(next) };
   }
 
-  // Item 9: the daily purge. Hard-deletes rows soft-deleted >= 7 days ago.
+  // Item 9: the daily purge. Empties rows soft-deleted >= 7 days ago and
+  // hard-deletes them after 180. Returns how many rows it touched.
   function purge(nowMs = clock.peek()) {
     let removed = 0;
     TABLES.forEach((t) => {
       for (const [id, r] of rows[t]) {
-        if (r.deleted_at && nowMs - ms(r.deleted_at) >= 7 * DAY) {
+        if (!r.deleted_at) continue;
+        const age = nowMs - ms(r.deleted_at);
+        const { id: rowId, user_id, project_id, status, invoice_number, updated_at, deleted_at, server_updated_at } = r;
+        if (age >= 180 * DAY) {
           rows[t].delete(id);
+          removed++;
+        } else if (age >= 7 * DAY && !r.emptied) {
+          rows[t].set(id, { id: rowId, user_id, project_id, status, invoice_number, updated_at, deleted_at, server_updated_at, emptied: true });
           removed++;
         }
       }

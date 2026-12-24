@@ -67,14 +67,54 @@
         }
       }
 
+      // Shift notes. What's typed is saved with the running shift, so it
+      // survives a restart, a reload or iOS closing the app, and shows on the
+      // other devices. It used to exist only in the field until clock-out.
+      const NOTES_SAVE_DELAY_MS = 800;
+      let _notesSaveTimer = null;
+      // syncId of the shift whose notes the field shows, null for text typed
+      // before clocking in.
+      let _notesFieldShiftId = null;
+
+      function saveShiftNotes() {
+        clearTimeout(_notesSaveTimer);
+        if (!currentShift) return;
+        const notes = document.getElementById("notesInput").value.trim();
+        _notesFieldShiftId = currentShift.syncId;
+        if (notes === (currentShift.notes || "")) return;
+        currentShift.notes = notes;
+        stampAndSync("logs", currentShift);
+        saveShift();
+      }
+
+      function renderShiftNotes() {
+        const input = document.getElementById("notesInput");
+        if (!input.dataset.notesWired) {
+          input.dataset.notesWired = "1";
+          input.addEventListener("input", () => {
+            clearTimeout(_notesSaveTimer);
+            _notesSaveTimer = setTimeout(saveShiftNotes, NOTES_SAVE_DELAY_MS);
+          });
+          input.addEventListener("change", saveShiftNotes);
+        }
+        if (document.activeElement === input) return; // never while typing
+        const shiftId = currentShift ? currentShift.syncId : null;
+        if (_notesFieldShiftId && _notesFieldShiftId !== shiftId) {
+          input.value = ""; // that shift ended or was replaced on another device
+          _notesFieldShiftId = null;
+        }
+        const notes = (currentShift && currentShift.notes) || "";
+        if (notes || (shiftId && _notesFieldShiftId === shiftId)) {
+          input.value = notes;
+          _notesFieldShiftId = shiftId;
+        }
+      }
+
       // Clock actions
       let _clockInPending = false;
 
       async function clockIn() {
-        if (!activeProjectId) {
-          alert(tx("Select a project first."));
-          return;
-        }
+        if (!requireActiveProject()) return;
         if (currentShift || _clockInPending) return; // double-tap guard
 
         // Signed in + online: a shift may already be running from another
@@ -273,6 +313,7 @@
         logs.unshift(newLog);
         currentShift = null;
         document.getElementById("notesInput").value = "";
+        _notesFieldShiftId = null;
 
         consolidateDailyLogs();
         saveShift();
@@ -451,4 +492,4 @@
 
         logs = consolidated;
       }
-
+

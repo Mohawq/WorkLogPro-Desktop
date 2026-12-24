@@ -704,7 +704,15 @@
             currentShift = normalizeShift(parsed.currentShift);
             logs = normalizeLogs(parsed.logs);
             expenses = Array.isArray(parsed.expenses) ? parsed.expenses : [];
+            // Before the merge below, which adds a deletion for every
+            // session it absorbs. Read after it, the stored list used to
+            // replace those entries.
+            pendingDeletions = Array.isArray(parsed.pendingDeletions)
+              ? parsed.pendingDeletions
+              : [];
+            const logCountBefore = logs.length;
             consolidateDailyLogs();
+            const mergedOnLoad = logs.length !== logCountBefore;
 
             // v1 -> v2: added invoicing. Old state objects simply lack these
             // fields, so default them in here and persist once below to
@@ -737,13 +745,10 @@
             }
 
             // v3 -> v4: added Supabase sync. Reaching this branch means a
-            // wt_state envelope already existed, so pendingDeletions/
-            // syncCursor just default to "nothing pending yet" / "never
+            // wt_state envelope already existed, so pendingDeletions (read
+            // above)/syncCursor just default to "nothing pending yet" / "never
             // synced" for an existing install — same treatment as every
             // other new-field-on-old-state case above.
-            pendingDeletions = Array.isArray(parsed.pendingDeletions)
-              ? parsed.pendingDeletions
-              : [];
             syncCursor = Number.isFinite(parsed.syncCursor)
               ? parsed.syncCursor
               : null;
@@ -786,7 +791,7 @@
               migrateV8ToV9();
             }
 
-            if (storedVersion < SCHEMA_VERSION) {
+            if (storedVersion < SCHEMA_VERSION || mergedOnLoad) {
               persistState();
             }
           }

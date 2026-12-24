@@ -98,11 +98,11 @@ function localTableNameFor(serverTable) {
 // handler / Number(checkbox.value) comparison in ui.js and invoicing.js
 // already assumes (unlike projects, whose local id is already a string —
 // generateId() is fine there). A bare Date.now() risks colliding when a
-// pull applies many rows inside one tight loop, hence the small offset.
-let _pullIdSeq = 0;
+// pull applies many rows inside one tight loop, so each id is above the last.
+let _lastPullId = 0;
 function nextLocalNumericId() {
-  _pullIdSeq = (_pullIdSeq + 1) % 1000;
-  return Date.now() + _pullIdSeq;
+  _lastPullId = Math.max(Date.now(), _lastPullId + 1);
+  return _lastPullId;
 }
 
 // expense.date is stored via toLocaleDateString() with no parallel ISO
@@ -210,13 +210,30 @@ function projectToParams(record) {
 // state, false when the row was a no-op (LWW-stale, already gone, an echo
 // of this device's own push) — lets realtime/pull callers skip a
 // persistState()/renderUI() for the common echo case.
+// Set when another device deleted the project this one is showing and there
+// isn't exactly one left to switch to; see pickProjectIfDeleted().
+let _pickProjectAfterSync = false;
+
+function pickProjectIfDeleted() {
+  if (!_pickProjectAfterSync) return;
+  _pickProjectAfterSync = false;
+  if (!activeProjectId && typeof initProjectFlow === "function") initProjectFlow();
+}
+
 function applyProjectRow(row) {
   const rowUpdated = getMsTimestamp(row.updated_at);
   const idx = projects.findIndex((p) => p.syncId === row.id);
 
   if (row.deleted_at) {
-    if (idx !== -1) projects.splice(idx, 1);
-    return idx !== -1;
+    if (idx === -1) return false;
+    const [gone] = projects.splice(idx, 1);
+    if (gone.id === activeProjectId) {
+      // Staying on a deleted project would tag new records with an id no
+      // server project has, so they'd never sync.
+      activeProjectId = projects.length === 1 ? projects[0].id : null;
+      _pickProjectAfterSync = !activeProjectId;
+    }
+    return true;
   }
   if (idx !== -1 && rowUpdated <= (projects[idx].updatedAt || 0)) return false;
 
@@ -590,6 +607,13 @@ function applyShiftRowCore(row, rowUpdated) {
       notes: row.notes || "",
       updatedAt: rowUpdated,
     };
+    // Not on the server, so an edit from another device doesn't carry them.
+    // Losing mergedSyncIds would drop the guard above.
+    if (logIdx !== -1) {
+      ["sessionCount", "mergedSyncIds"].forEach((k) => {
+        if (logs[logIdx][k] !== undefined) merged[k] = logs[logIdx][k];
+      });
+    }
     if (logIdx !== -1) logs[logIdx] = merged;
     else logs.unshift(merged);
     return true;
@@ -882,9 +906,9 @@ function markPendingDeletionSynced(serverTable, localId) {
 }
 
 // pendingDeletions doubles as the local tombstone list isLocallyDeleted()
-// checks. Bounded here: once a deletion has synced AND is older than the
-// server's 7-day pg_cron hard-delete window (+1 day margin), the server
-// row is gone, so no stale copy of it can ever arrive again — the entry
+// checks. Bounded here: 8 days after a synced deletion no late echo of the
+// record is still on its way, and the server itself remembers the deletion
+// for much longer (cloudflare/src/data.js, TOMBSTONE_MS), so this entry
 // has nothing left to guard. Unsynced entries are kept regardless of age:
 // they ARE the deletion (reconcileLocalWithServer() re-pushes from their
 // snapshot), not just a guard, and dropping one would let the deleted
@@ -1321,6 +1345,8 @@ async function downloadReceipt(exp) {
 // "adopted-server" (the server's newer row was applied locally, so the UI
 // needs a re-render); failed = an op errored and is still queued (drives
 // the "Sync issue — retrying" status).
+const MAX_REFUSED_PER_CYCLE = 10;
+
 async function pushPendingOps() {
   const result = { changed: false, failed: false };
   if (!backendReady()) return result;
@@ -1340,6 +1366,7 @@ async function pushPendingOps() {
   ];
 
   let anyApplied = false;
+  let refused = 0;
   for (const op of ordered) {
     try {
       const outcome = await pushOneOp(op);
@@ -1362,7 +1389,12 @@ async function pushPendingOps() {
         err,
       );
       result.failed = true;
-      break; // stop this cycle; retry everything still queued next time
+      // No connection or no session: nothing else will get through either.
+      // Anything else is about this one record, and must not hold up the
+      // ones behind it (one refused shift once blocked a queue for 11 days).
+      // Several in a row look like a server problem, so stop there.
+      const kind = err && err.kind;
+      if (kind === "network" || kind === "auth" || ++refused >= MAX_REFUSED_PER_CYCLE) break;
     }
   }
 
@@ -1882,6 +1914,7 @@ async function runSyncCycleOnce() {
     if (pushResult.changed || pulled || resolved) {
       closePickerIfShiftAdopted(prevShiftSyncId);
       if (typeof renderUI === "function") renderUI();
+      pickProjectIfDeleted();
     }
     setSyncActivity(pushResult.failed ? "error" : "ok");
   } catch (err) {
@@ -2016,7 +2049,7 @@ let _realtimeOp = null;
 let _realtimeForce = false;
 
 // The backend only delivers inserted/updated rows: hard deletes (only ever
-// from the server's 7-day purge of rows already soft-deleted and synced)
+// from the server's purge of rows soft-deleted long ago)
 // are skipped there.
 function handleRealtimeChange(table, row) {
   try {
@@ -2045,6 +2078,7 @@ function handleRealtimeChange(table, row) {
     persistState();
     closePickerIfShiftAdopted(prevShiftSyncId);
     if (typeof renderUI === "function") renderUI();
+    pickProjectIfDeleted();
     if (syncConflicts.some((c) => c.table === "shifts" && !c.verified)) {
       scheduleSync(0); // verifyShiftConflicts() runs inside the cycle
     }

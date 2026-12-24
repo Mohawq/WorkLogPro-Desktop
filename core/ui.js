@@ -161,6 +161,7 @@
           startTimer();
         }
 
+        renderShiftNotes();
         renderProjectBadge();
         renderLogsTable();
         renderExpensesTable();
@@ -214,9 +215,7 @@
           const breakMins = Math.round(
             (Number(log.breakMs) || 0) / (1000 * 60),
           );
-          const pay = (
-            netHours * (Number(log.hourlyRate) || getActiveRate())
-          ).toFixed(2);
+          const pay = logPay(log).toFixed(2);
 
           const sessionBadge =
             log.sessionCount && log.sessionCount > 1
@@ -226,7 +225,7 @@
           const tr = document.createElement("tr");
           tr.className = "hover:bg-slate-50/80 transition";
           tr.innerHTML = `
-                    <td class="px-6 py-4 font-medium text-slate-800 whitespace-nowrap">${log.date || "N/A"}${sessionBadge}</td>
+                    <td class="px-6 py-4 font-medium text-slate-800 whitespace-nowrap">${escapeHtml(log.date || "N/A")}${sessionBadge}</td>
                     <td class="px-6 py-4 whitespace-nowrap">
                         <div class="font-medium text-slate-700">${startTimeStr} - ${endTimeStr}</div>
                         <div class="text-xs text-slate-400">${escapeHtml(displayNote(log.notes))}</div>
@@ -389,6 +388,7 @@
         const modal = document.getElementById("manualEntryModal");
         const isOpening = modal.classList.contains("hidden");
         if (isOpening) {
+          if (!requireActiveProject()) return;
           editingLogId = null;
           document.getElementById("modalTitle").textContent =
             tx("Add Past Work Entry");
@@ -580,7 +580,9 @@
         const log = logs.find((l) => l.id === id);
         if (!log) return;
         const hours = (Number(log.netDurationMs) || 0) / (1000 * 60 * 60);
-        const pay = hours * (Number(log.hourlyRate) || getActiveRate());
+        const pay = logPay(log);
+        const coverage = getInvoiceCoverage(log.projectId);
+        const invoice = coverage.logs.get(id) || (coverage.partial.get(id) || {}).invoice;
         const fmt = (iso) => {
           const d = iso ? new Date(iso) : null;
           return d && !isNaN(d.getTime())
@@ -594,7 +596,10 @@
               end: fmt(log.endTimeISO),
               n: hours.toFixed(2),
               pay: pay.toFixed(2),
-            }),
+            }) +
+            (invoice
+              ? "\n\n" + tx("It's already on invoice {number}, which stays as it is.", { number: `#${invoice.invoiceNumber}` })
+              : ""),
         );
         if (!confirmed) return;
         deleteLog(id);
@@ -648,6 +653,8 @@
         const modal = document.getElementById("expenseModal");
         const isOpening = modal.classList.contains("hidden");
         if (isOpening) {
+          if (!requireActiveProject()) return;
+          clearFieldError("eAmount");
           document.getElementById("expenseForm").reset();
           document.getElementById("eDate").value = localDateInputValue(new Date()); // local day, not UTC
         }
@@ -655,8 +662,13 @@
         modal.classList.toggle("flex");
       }
 
+      // Storing a receipt takes a moment: a second tap on Save meanwhile
+      // would add the expense twice.
+      let _expenseSaving = false;
+
       function handleExpenseSubmit(e) {
         e.preventDefault();
+        if (_expenseSaving) return;
 
         const dateVal = document.getElementById("eDate").value;
         const titleVal = document.getElementById("eTitle").value.trim();
@@ -665,7 +677,11 @@
         const categoryVal = document.getElementById("eCategory").value;
         const fileInput = document.getElementById("eFile");
 
-        if (!dateVal || !titleVal || amountVal <= 0) return;
+        if (!dateVal || !titleVal) return;
+        if (amountVal <= 0) {
+          setFieldError(document.getElementById("eAmount"), tx("Enter an amount above 0."));
+          return;
+        }
 
         const newExpense = {
           id: Date.now(),
@@ -680,12 +696,14 @@
         };
 
         const finish = () => {
+          _expenseSaving = false;
           stampAndSync("expenses", newExpense);
           expenses.unshift(newExpense);
           showInHistory("expenses", newExpense);
           saveExpenses();
           renderUI();
-          toggleExpenseModal();
+          // Closed by hand while the receipt was being stored: leave it so.
+          if (!document.getElementById("expenseModal").classList.contains("hidden")) toggleExpenseModal();
         };
 
         if (fileInput.files && fileInput.files[0]) {
@@ -696,6 +714,7 @@
           // wt_state. If IndexedDB can't take it, fall back to the old
           // data-URL-in-localStorage shape so the upload is never lost.
           const receiptId = generateUUID();
+          _expenseSaving = true;
           putReceiptVerified(receiptId, file, file.name, file.type)
             .then(() => {
               newExpense.receiptId = receiptId;
@@ -707,6 +726,10 @@
               reader.onload = function (evt) {
                 newExpense.fileData = evt.target.result;
                 finish();
+              };
+              reader.onerror = () => {
+                _expenseSaving = false;
+                alert(tx("The receipt could not be read. The expense was not saved."));
               };
               reader.readAsDataURL(file);
             });
@@ -737,10 +760,10 @@
           }
 
           tr.innerHTML = `
-                    <td class="px-6 py-4 font-medium text-slate-800 whitespace-nowrap">${item.date}</td>
+                    <td class="px-6 py-4 font-medium text-slate-800 whitespace-nowrap">${escapeHtml(item.date || "")}</td>
                     <td class="px-6 py-4 font-medium text-slate-700">${escapeHtml(item.title)}</td>
                     <td class="px-6 py-4"><span class="px-2.5 py-1 text-xs rounded-lg font-medium bg-slate-100 text-slate-600">${escapeHtml(tx(item.category))}</span></td>
-                    <td class="px-6 py-4 font-semibold text-purple-600 whitespace-nowrap">$${item.amount.toFixed(2)}</td>
+                    <td class="px-6 py-4 font-semibold text-purple-600 whitespace-nowrap">$${(Number(item.amount) || 0).toFixed(2)}</td>
                     <td class="px-6 py-4 whitespace-nowrap">${fileButtonHtml}</td>
                     <td class="px-6 py-4 text-end whitespace-nowrap">
                         <button onclick="confirmDeleteExpense(${item.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="${tx("Delete Expense")}">
@@ -897,13 +920,27 @@
       //  - older expense line: covers one not-yet-covered expense with the
       //    same title and amount. The auto-generated product line
       //    ("Services Rendered") and other manual lines match nothing.
+      //
+      // A shift can keep growing after it was billed: work later the same
+      // day is merged into the same entry (consolidateDailyLogs()), or its
+      // Work Time is raised by hand. Lines saved since 2026-12-24 record how
+      // much of the shift they billed (sourceHours/sourceRate), so only that
+      // part is covered and the rest is still owed ("partial" below).
+      // Before, the whole day counted as covered and the extra hours were
+      // never offered on an invoice nor shown as owed. Older lines can't
+      // tell, so they still cover the whole entry.
+      //
       // Returns { logs: Map(log.id -> invoice), expenses: Map(expense.id ->
-      // invoice) } — only covered records appear; first matching invoice
+      // invoice), partial: Map(log.id -> { invoice, billedHours, hours,
+      // rate }) } — logs/expenses hold only fully covered records; partial
+      // gives the hours still to bill and their rate. First matching invoice
       // (in invoices[] order) wins.
+      const UNBILLED_REST_MIN_HOURS = 2 / 60; // re-saving an entry rounds its times to minutes
+
       function getInvoiceCoverage(projectId, { paidOnly = false } = {}) {
         const projectLogs = logs.filter((l) => l.projectId === projectId);
         const projectExpenses = expenses.filter((e) => e.projectId === projectId);
-        const logSyncIdOwner = new Map();
+        const linesByLogSyncId = new Map();
         const dayOwner = new Map();
         const expenseSyncIdOwner = new Map();
         const legacyExpenseLines = [];
@@ -919,8 +956,9 @@
             (inv.lineItems || []).forEach((li) => {
               if (li.type === "work") {
                 if (li.sourceLogSyncId) {
-                  if (!logSyncIdOwner.has(li.sourceLogSyncId))
-                    logSyncIdOwner.set(li.sourceLogSyncId, inv);
+                  if (!linesByLogSyncId.has(li.sourceLogSyncId))
+                    linesByLogSyncId.set(li.sourceLogSyncId, []);
+                  linesByLogSyncId.get(li.sourceLogSyncId).push({ li, inv });
                 } else if (li.date) {
                   const day = invoiceDayKey(li.date);
                   if (!dayOwner.has(day)) dayOwner.set(day, inv);
@@ -935,11 +973,36 @@
           });
 
         const coveredLogs = new Map();
+        const partialLogs = new Map();
         projectLogs.forEach((l) => {
-          const inv =
-            (l.syncId && logSyncIdOwner.get(l.syncId)) ||
-            dayOwner.get(invoiceDayKey(l.date));
-          if (inv) coveredLogs.set(l.id, inv);
+          // A billed session merged into a longer day keeps its own syncId
+          // only in the merged entry's mergedSyncIds.
+          const syncIds = new Set([l.syncId, ...(l.mergedSyncIds || [])].filter(Boolean));
+          const lines = [...syncIds].flatMap((id) => linesByLogSyncId.get(id) || []);
+          const dayInvoice = dayOwner.get(invoiceDayKey(l.date));
+          if (dayInvoice || lines.some(({ li }) => !Number.isFinite(li.sourceHours))) {
+            coveredLogs.set(l.id, lines.length ? lines[0].inv : dayInvoice);
+            return;
+          }
+          if (lines.length === 0) return;
+          const billedHours = lines.reduce((sum, { li }) => sum + li.sourceHours, 0);
+          const hours = logHours(l) - billedHours;
+          if (hours < UNBILLED_REST_MIN_HOURS) {
+            coveredLogs.set(l.id, lines[0].inv);
+            return;
+          }
+          // A merged entry has one average rate. If the billed part had
+          // another one, the rest is what remains of the entry's pay.
+          const logRate = Number(l.hourlyRate) || getProjectRate(projectId);
+          const billedPay = lines.reduce((sum, { li }) => sum + li.sourceHours * (Number(li.sourceRate) || 0), 0);
+          const sameRate = lines.every(({ li }) => Math.abs((Number(li.sourceRate) || 0) - logRate) < 0.005);
+          const restRate = roundCents((logHours(l) * logRate - billedPay) / hours);
+          partialLogs.set(l.id, {
+            invoice: lines[0].inv,
+            billedHours,
+            hours,
+            rate: sameRate || !(restRate > 0) ? logRate : restRate,
+          });
         });
 
         const coveredExpenses = new Map();
@@ -960,12 +1023,28 @@
           coveredExpenses.set(e.id, legacyExpenseLines[idx].inv);
         });
 
-        return { logs: coveredLogs, expenses: coveredExpenses };
+        return { logs: coveredLogs, expenses: coveredExpenses, partial: partialLogs };
+      }
+
+      // The hours of a shift that an invoice made now should bill: all of
+      // it, or only what an earlier invoice left out.
+      function billableLogTime(log, coverage) {
+        const rest = coverage.partial.get(log.id);
+        return rest
+          ? { hours: rest.hours, rate: rest.rate }
+          : { hours: logHours(log), rate: Number(log.hourlyRate) || getProjectRate(log.projectId) };
+      }
+
+      // What a shift still owes under the given coverage.
+      function unbilledLogPay(log, coverage) {
+        if (coverage.logs.has(log.id)) return 0;
+        const { hours, rate } = billableLogTime(log, coverage);
+        return roundCents(hours * rate);
       }
 
       // Which of a project's shifts/expenses no PAID invoice covers (Total
       // Payout Due). Matching rules: getInvoiceCoverage().
-      // Returns { total, logs, expenses } — the uncovered records.
+      // Returns { total, logs, expenses } — the records not (fully) covered.
       function computeUnbilledPayout(projectId) {
         const coverage = getInvoiceCoverage(projectId, { paidOnly: true });
         const unbilledLogs = logs.filter(
@@ -977,8 +1056,7 @@
 
         let total = 0;
         unbilledLogs.forEach((l) => {
-          const rate = Number(l.hourlyRate) || getProjectRate(projectId);
-          total += ((Number(l.netDurationMs) || 0) / (1000 * 60 * 60)) * rate;
+          total += unbilledLogPay(l, coverage);
         });
         unbilledExpenses.forEach((e) => {
           total += Number(e.amount) || 0;
@@ -993,11 +1071,8 @@
         let totalExpenses = 0;
 
         getActiveLogs().forEach((log) => {
-          const netMs = Number(log.netDurationMs) || 0;
-          totalWorkedMs += netMs;
-          const hours = netMs / (1000 * 60 * 60);
-          const rate = Number(log.hourlyRate) || getActiveRate();
-          totalWorkEarnings += hours * rate;
+          totalWorkedMs += Number(log.netDurationMs) || 0;
+          totalWorkEarnings += logPay(log);
         });
 
         getActiveExpenses().forEach((exp) => {

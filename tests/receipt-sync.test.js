@@ -196,7 +196,7 @@ test("deleting the expense removes its file from R2 at the weekly purge", async 
   assert.ok(server.r2.objects.has(key), "kept during the 7-day window");
   await server.purge(server.clock.peek() + 8 * DAY);
   assert.equal(server.r2.objects.has(key), false);
-  assert.equal(server.row("expenses", exp.syncId), null);
+  assert.equal(server.row("expenses", exp.syncId).receipt_id, null);
 });
 
 // --- The Worker's receipt routes directly ------------------------------
