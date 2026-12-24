@@ -26,9 +26,9 @@ contextBridge.exposeInMainWorld('trayAPI', {
 // alert()/confirm() replacements (shell.html swaps them in). Synchronous on
 // purpose, like the originals: core/ code reads confirm()'s answer inline.
 contextBridge.exposeInMainWorld('dialogAPI', {
-  alert: (message) => {
-    ipcRenderer.sendSync('dialog-sync', { kind: 'alert', message: String(message ?? '') });
+  alert: (message, buttons) => {
+    ipcRenderer.sendSync('dialog-sync', { kind: 'alert', message: String(message ?? ''), buttons });
   },
-  confirm: (message) =>
-    ipcRenderer.sendSync('dialog-sync', { kind: 'confirm', message: String(message ?? '') }) === true,
+  confirm: (message, buttons) =>
+    ipcRenderer.sendSync('dialog-sync', { kind: 'confirm', message: String(message ?? ''), buttons }) === true,
 });

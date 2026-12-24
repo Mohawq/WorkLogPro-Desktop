@@ -97,5 +97,7 @@ test("impossible times are refused and change nothing", () => {
 test("the tray is told the state, project and time worked", () => {
   const { h, now, statuses } = running({ startedAgo: 2 * HOUR, breakAgo: 30 * MIN });
   h.ctx.checkTimer(now);
-  assert.deepEqual({ ...statuses.at(-1) }, { state: "break", project: "A", canClockIn: true, worked: "1h 30m" });
+  const { labels, ...status } = statuses.at(-1);
+  assert.equal(labels.endBreak, "End Break");
+  assert.deepEqual(status, { state: "break", project: "A", canClockIn: true, worked: "1h 30m" });
 });

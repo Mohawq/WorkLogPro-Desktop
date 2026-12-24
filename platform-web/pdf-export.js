@@ -288,13 +288,13 @@ function askToShare(file) {
     overlay.style.cssText = "position:fixed;inset:0;z-index:60;";
     overlay.innerHTML = `
       <div class="bg-white rounded-2xl w-full max-w-sm p-6 shadow-xl space-y-3 safe-bottom">
-        <p class="text-base font-bold text-slate-800">Your PDF is ready</p>
+        <p class="text-base font-bold text-slate-800">${tx("Your PDF is ready")}</p>
         <p class="text-sm text-slate-500 break-all"></p>
         <button type="button" data-share class="w-full min-h-[44px] py-3 bg-primary text-white font-semibold rounded-xl text-base flex items-center justify-center gap-2">
-          <i class="fa-solid fa-share-from-square"></i> Share PDF
+          <i class="fa-solid fa-share-from-square"></i> ${tx("Share PDF")}
         </button>
         <button type="button" data-cancel class="w-full min-h-[44px] py-3 bg-slate-100 text-slate-700 font-medium rounded-xl text-base">
-          Cancel
+          ${tx("Cancel")}
         </button>
       </div>`;
     overlay.querySelector("p.text-slate-500").textContent = file.name;
@@ -326,7 +326,7 @@ async function webShareExport(html, suggestedFileName) {
     console.error("Building the invoice PDF failed:", err);
     return {
       success: false,
-      error: `Couldn't build the PDF (${err.message}). If you're offline, open the app once while online and try again.`,
+      error: tx("Couldn't build the PDF ({error}). If you're offline, open the app once while online and try again.", { error: err.message }),
     };
   }
 

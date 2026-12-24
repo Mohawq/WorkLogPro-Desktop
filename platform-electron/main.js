@@ -52,7 +52,9 @@ function refocusPage() {
 
 // Native replacement for the renderer's alert()/confirm() (see preload.js
 // and shell.html). Returns true for OK.
-ipcMain.on('dialog-sync', (event, { kind, message } = {}) => {
+ipcMain.on('dialog-sync', (event, { kind, message, buttons } = {}) => {
+  const okLabel = String((buttons && buttons.ok) || 'OK');
+  const cancelLabel = String((buttons && buttons.cancel) || 'Cancel');
   const isConfirm = kind === 'confirm';
   let ok = !isConfirm;
   try {
@@ -61,7 +63,7 @@ ipcMain.on('dialog-sync', (event, { kind, message } = {}) => {
       type: isConfirm ? 'question' : 'info',
       title: 'WorkLog Pro',
       message: String(message ?? ''),
-      buttons: isConfirm ? ['OK', 'Cancel'] : ['OK'],
+      buttons: isConfirm ? [okLabel, cancelLabel] : [okLabel],
       defaultId: 0,
       cancelId: isConfirm ? 1 : 0,
       noLink: true,
@@ -142,20 +144,35 @@ win.focus();
 // Rebuilt only when it changes: replacing the menu closes it if it's open.
 let trayStatusKey = null;
 
+// The page sends these in the app's language (core/reminders.js).
+const TRAY_LABELS = {
+off: 'Clocked out',
+working: 'Working, {worked} worked',
+break: 'On break, {worked} worked',
+clockIn: 'Clock In',
+startBreak: 'Start Break',
+endBreak: 'End Break',
+clockOut: 'Clock Out',
+open: 'Open WorkLog Pro',
+quit: 'Quit'
+};
+
 function updateTray(status) {
 if (!tray || tray.isDestroyed()) return;
 const state = ['off', 'working', 'break'].includes(status.state) ? status.state : 'off';
 const project = String(status.project || '').slice(0, 40);
 const worked = String(status.worked || '').slice(0, 20);
+const labels = { ...TRAY_LABELS };
+Object.keys(labels).forEach((k) => {
+if (status.labels && status.labels[k]) labels[k] = String(status.labels[k]).slice(0, 60);
+});
 
 // Windows cuts a tooltip at 127 characters.
 tray.setToolTip(
-state === 'off'
-? 'WorkLog Pro - Clocked out'
-: `WorkLog Pro - ${state === 'break' ? 'On break' : 'Working'}, ${worked} worked${project ? ` (${project})` : ''}`
+`WorkLog Pro - ${labels[state].replace('{worked}', worked)}${state !== 'off' && project ? ` (${project})` : ''}`
 );
 
-const key = JSON.stringify([state, project, Boolean(status.canClockIn)]);
+const key = JSON.stringify([state, project, Boolean(status.canClockIn), labels]);
 if (key === trayStatusKey) return;
 trayStatusKey = key;
 
@@ -167,16 +184,16 @@ if (win && !win.isDestroyed()) win.webContents.send('tray-action', name);
 }
 });
 const clockItems = {
-off: [action(project ? `Clock In (${project.replace(/&/g, '&&')})` : 'Clock In', 'clock-in', Boolean(status.canClockIn))],
-working: [action('Start Break', 'start-break'), action('Clock Out', 'clock-out')],
-break: [action('End Break', 'end-break'), action('Clock Out', 'clock-out')]
+off: [action(project ? `${labels.clockIn} (${project.replace(/&/g, '&&')})` : labels.clockIn, 'clock-in', Boolean(status.canClockIn))],
+working: [action(labels.startBreak, 'start-break'), action(labels.clockOut, 'clock-out')],
+break: [action(labels.endBreak, 'end-break'), action(labels.clockOut, 'clock-out')]
 }[state];
 
 tray.setContextMenu(Menu.buildFromTemplate([
 ...clockItems,
 { type: 'separator' },
 {
-label: 'Open WorkLog Pro',
+label: labels.open,
 click: () => {
 win.show();
 win.focus();
@@ -184,7 +201,7 @@ win.focus();
 },
 { type: 'separator' },
 {
-label: 'Quit',
+label: labels.quit,
 click: () => {
 isQuitting = true;
 app.quit();

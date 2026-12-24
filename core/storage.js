@@ -79,7 +79,11 @@
         URL.revokeObjectURL(url);
         if (missing) {
           alert(
-            `Backup saved, but ${missing} receipt file${missing === 1 ? " couldn't" : "s couldn't"} be read from this device and ${missing === 1 ? "isn't" : "aren't"} in it. The expenses themselves are included.`,
+            txCount(
+              missing,
+              "Backup saved, but {n} receipt file couldn't be read from this device and isn't in it. The expenses themselves are included.",
+              "Backup saved, but {n} receipt files couldn't be read from this device and aren't in it. The expenses themselves are included.",
+            ),
           );
         }
       }
@@ -277,7 +281,7 @@
             summary = applyBackupData(JSON.parse(e.target.result));
           } catch (err) {
             console.error("WorkLog Pro: restore failed:", err);
-            alert("Invalid backup file structure. Restoration failed. Nothing was changed.");
+            alert(tx("Invalid backup file structure. Restoration failed. Nothing was changed."));
             return;
           } finally {
             event.target.value = ""; // allow picking the same file again
@@ -300,20 +304,19 @@
           }
           const t = summary.perTable;
           const line = (name, k) =>
-            t[k] ? `${name}: ${t[k].added} added, ${t[k].updated} updated\n` : "";
+            t[k] ? tx("{name}: {added} added, {updated} updated", { name: tx(name), added: t[k].added, updated: t[k].updated }) + "\n" : "";
           alert(
-            "WorkLog Pro data restored.\n\n" +
+            tx("WorkLog Pro data restored.") + "\n\n" +
               line("Projects", "projects") +
               line("Time entries", "logs") +
               line("Expenses", "expenses") +
               line("Invoices", "invoices") +
-              (summary.restoredShift ? "The running shift was restored.\n" : "") +
-              (summary.keptLocal ? `${summary.keptLocal} record(s) were newer on this device and were kept.\n` : "") +
-              (summary.skippedDeleted ? `${summary.skippedDeleted} record(s) you deleted on this device stayed deleted.\n` : "") +
-              (summary.invalid ? `${summary.invalid} time entr${summary.invalid === 1 ? "y" : "ies"} with an unreadable date were skipped.
-` : "") +
-              (summary.unknownProject ? `${summary.unknownProject} record(s) belong to a project that isn't on this device.\n` : "") +
-              "\nNothing on this device was removed.",
+              (summary.restoredShift ? tx("The running shift was restored.") + "\n" : "") +
+              (summary.keptLocal ? tx("{n} record(s) were newer on this device and were kept.", { n: summary.keptLocal }) + "\n" : "") +
+              (summary.skippedDeleted ? tx("{n} record(s) you deleted on this device stayed deleted.", { n: summary.skippedDeleted }) + "\n" : "") +
+              (summary.invalid ? tx("{n} time entries with an unreadable date were skipped.", { n: summary.invalid }) + "\n" : "") +
+              (summary.unknownProject ? tx("{n} record(s) belong to a project that isn't on this device.", { n: summary.unknownProject }) + "\n" : "") +
+              "\n" + tx("Nothing on this device was removed."),
           );
         };
         reader.readAsText(file);
@@ -397,8 +400,11 @@
         try {
           alert(
             backupKey
-              ? `WorkLog Pro could not fully read the data saved on this device (${loadFailure.message}).\n\nNothing was deleted: an exact copy of the original was kept on this device (storage key "${backupKey}").\n\nSome or all of your projects, shifts, expenses or invoices may be missing from the screen. Avoid creating new projects or records until the data is recovered.`
-              : `WorkLog Pro could not fully read the data saved on this device (${loadFailure.message}), and there was no room to keep a copy.\n\nTo protect the original, saving is turned OFF until you restart the app. Changes you make now will NOT be stored. Free up space or get the data recovered before continuing.`,
+              ? tx("WorkLog Pro could not fully read the data saved on this device ({error}).", { error: loadFailure.message }) + "\n\n" +
+                  tx('Nothing was deleted: an exact copy of the original was kept on this device (storage key "{key}").', { key: backupKey }) + "\n\n" +
+                  tx("Some or all of your projects, shifts, expenses or invoices may be missing from the screen. Avoid creating new projects or records until the data is recovered.")
+              : tx("WorkLog Pro could not fully read the data saved on this device ({error}), and there was no room to keep a copy.", { error: loadFailure.message }) + "\n\n" +
+                  tx("To protect the original, saving is turned OFF until you restart the app. Changes you make now will NOT be stored. Free up space or get the data recovered before continuing."),
           );
         } catch (e) {
           // alert() unavailable (e.g. tests) — the console.error above stands.
@@ -420,7 +426,7 @@
             persistBlockedAlerted = true;
             try {
               alert(
-                "This change was NOT saved. WorkLog Pro could not read the data stored on this device, so saving is off to avoid overwriting it. Restart the app after freeing up space.",
+                tx("This change was NOT saved. WorkLog Pro could not read the data stored on this device, so saving is off to avoid overwriting it. Restart the app after freeing up space."),
               );
             } catch (e) {
               // alert() unavailable — logged above.
@@ -472,8 +478,10 @@
             try {
               alert(
                 full
-                  ? "Your device storage for WorkLog Pro is full, so your latest changes could NOT be saved.\n\nExport a backup now (Backup/Restore), then remove large receipt attachments to free space."
-                  : `Your latest changes could NOT be saved on this device (${(e && e.message) || e}).\n\nExport a backup now (Backup/Restore) so nothing is lost.`,
+                  ? tx("Your device storage for WorkLog Pro is full, so your latest changes could NOT be saved.") + "\n\n" +
+                      tx("Export a backup now (Backup/Restore), then remove large receipt attachments to free space.")
+                  : tx("Your latest changes could NOT be saved on this device ({error}).", { error: (e && e.message) || String(e) }) + "\n\n" +
+                      tx("Export a backup now (Backup/Restore) so nothing is lost."),
               );
             } catch (alertErr) {}
           }

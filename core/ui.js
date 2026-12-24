@@ -81,9 +81,11 @@
         if (restored) {
           const at = getRestoredFromStateBackup().savedAt;
           alert(
-            "WorkLog Pro's saved data on this device was missing, so it was restored from the automatic backup copy" +
-              (at ? ` (saved ${new Date(at).toLocaleString()})` : "") +
-              ".\n\nIf you use cloud sync, sign in again: anything changed on your other devices since then will sync back.",
+            tx("WorkLog Pro's saved data on this device was missing, so it was restored from the automatic backup copy{when}.", {
+              when: at ? tx(" (saved {time})", { time: appDateTime(new Date(at)) }) : "",
+            }) +
+              "\n\n" +
+              tx("If you use cloud sync, sign in again: anything changed on your other devices since then will sync back."),
           );
         }
         // Receipts still in localStorage (pre-v8 data) move to IndexedDB in
@@ -120,7 +122,7 @@
           // Clocked Out State
           statusBadge.className =
             "flex items-center justify-center gap-2 p-3 rounded-xl bg-slate-100 text-slate-600 font-medium text-sm";
-          statusBadge.innerHTML = `<span class="w-3 h-3 rounded-full bg-slate-400"></span> Current Status: <strong>Clocked Out</strong>`;
+          statusBadge.innerHTML = `<span class="w-3 h-3 rounded-full bg-slate-400"></span> ${tx("Current Status:")} <strong>${tx("Clocked Out")}</strong>`;
 
           clockInBtn.disabled = false;
           startBreakBtn.disabled = true;
@@ -133,7 +135,7 @@
           // On Break State
           statusBadge.className =
             "flex items-center justify-center gap-2 p-3 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 font-medium text-sm pulse-subtle";
-          statusBadge.innerHTML = `<span class="w-3 h-3 rounded-full bg-amber-500 animate-ping"></span> Current Status: <strong>On Break</strong>`;
+          statusBadge.innerHTML = `<span class="w-3 h-3 rounded-full bg-amber-500 animate-ping"></span> ${tx("Current Status:")} <strong>${tx("On Break")}</strong>`;
 
           clockInBtn.disabled = true;
           startBreakBtn.disabled = true;
@@ -147,7 +149,7 @@
           // Working State
           statusBadge.className =
             "flex items-center justify-center gap-2 p-3 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium text-sm";
-          statusBadge.innerHTML = `<span class="w-3 h-3 rounded-full bg-emerald-500"></span> Current Status: <strong>Working</strong>`;
+          statusBadge.innerHTML = `<span class="w-3 h-3 rounded-full bg-emerald-500"></span> ${tx("Current Status:")} <strong>${tx("Working")}</strong>`;
 
           clockInBtn.disabled = true;
           startBreakBtn.disabled = false;
@@ -193,16 +195,16 @@
           const spansMultipleDays =
             startObj.toDateString() !== endObj.toDateString();
           const shortDate = (d) =>
-            d.toLocaleDateString([], { month: "numeric", day: "numeric" });
+            d.toLocaleDateString(appLocale(), { month: "numeric", day: "numeric" });
           const startTimeStr =
             (spansMultipleDays ? shortDate(startObj) + " " : "") +
-            startObj.toLocaleTimeString([], {
+            appTime(startObj, {
               hour: "2-digit",
               minute: "2-digit",
             });
           const endTimeStr =
             (spansMultipleDays ? shortDate(endObj) + " " : "") +
-            endObj.toLocaleTimeString([], {
+            appTime(endObj, {
               hour: "2-digit",
               minute: "2-digit",
             });
@@ -218,7 +220,7 @@
 
           const sessionBadge =
             log.sessionCount && log.sessionCount > 1
-              ? `<span class="ml-2 px-1.5 py-0.5 text-[10px] bg-indigo-100 text-indigo-700 font-semibold rounded-md">${log.sessionCount} shifts assembled</span>`
+              ? `<span class="ms-2 px-1.5 py-0.5 text-[10px] bg-indigo-100 text-indigo-700 font-semibold rounded-md">${tx("{n} shifts assembled", { n: log.sessionCount })}</span>`
               : "";
 
           const tr = document.createElement("tr");
@@ -227,17 +229,17 @@
                     <td class="px-6 py-4 font-medium text-slate-800 whitespace-nowrap">${log.date || "N/A"}${sessionBadge}</td>
                     <td class="px-6 py-4 whitespace-nowrap">
                         <div class="font-medium text-slate-700">${startTimeStr} - ${endTimeStr}</div>
-                        <div class="text-xs text-slate-400">${escapeHtml(log.notes)}</div>
+                        <div class="text-xs text-slate-400">${escapeHtml(displayNote(log.notes))}</div>
                     </td>
-                    <td class="px-6 py-4 whitespace-nowrap"><span class="px-2 py-1 text-xs rounded-lg font-medium bg-amber-50 text-amber-700 border border-amber-200">${breakMins} mins</span></td>
-                    <td class="px-6 py-4 font-semibold text-slate-800 whitespace-nowrap">${netHours} hrs</td>
+                    <td class="px-6 py-4 whitespace-nowrap"><span class="px-2 py-1 text-xs rounded-lg font-medium bg-amber-50 text-amber-700 border border-amber-200">${tx("{n} mins", { n: breakMins })}</span></td>
+                    <td class="px-6 py-4 font-semibold text-slate-800 whitespace-nowrap">${tx("{n} hrs", { n: netHours })}</td>
                     <td class="px-6 py-4 font-semibold text-emerald-600 whitespace-nowrap">$${pay}</td>
-                    <td class="px-6 py-4 text-right whitespace-nowrap">
+                    <td class="px-6 py-4 text-end whitespace-nowrap">
                         <div class="flex items-center justify-end gap-1">
-                            <button onclick="editLog(${log.id})" class="text-slate-400 hover:text-indigo-600 transition px-2 py-1" title="Edit Entry">
+                            <button onclick="editLog(${log.id})" class="text-slate-400 hover:text-indigo-600 transition px-2 py-1" title="${tx("Edit Entry")}">
                                 <i class="fa-solid fa-pen"></i>
                             </button>
-                            <button onclick="confirmDeleteLog(${log.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Entry">
+                            <button onclick="confirmDeleteLog(${log.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="${tx("Delete Entry")}">
                                 <i class="fa-solid fa-trash-can"></i>
                             </button>
                         </div>
@@ -285,7 +287,7 @@
 
       function formatMinutesHM(mins) {
         const m = Math.max(0, Math.round(mins));
-        return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+        return tx("{h}h {m}m", { h: Math.floor(m / 60), m: String(m % 60).padStart(2, "0") });
       }
 
       function getManualEntrySpanMs() {
@@ -330,11 +332,11 @@
           const work = parseInt(workInput.value);
           if (Number.isFinite(work)) {
             if (work < 0) {
-              setFieldError(workInput, "Work time can't be negative.");
+              setFieldError(workInput, tx("Work time can't be negative."));
             } else if (work > spanMins) {
               setFieldError(
                 workInput,
-                `Work can't be longer than the shift (${formatMinutesHM(spanMins)}). Move the start or end time instead.`,
+                tx("Work can't be longer than the shift ({time}). Move the start or end time instead.", { time: formatMinutesHM(spanMins) }),
               );
             } else {
               breakInput.value = spanMins - work;
@@ -350,16 +352,22 @@
         }
         if (!summary) return;
         if (spanMins === null) {
-          summary.textContent = "Set the start and end to see the work time.";
+          summary.textContent = tx("Set the start and end to see the work time.");
           summary.classList.remove("text-destructive");
           return;
         }
         const rate = parseFloat(document.getElementById("mRate").value) || getActiveRate();
         const pay = ((workMins / 60) * rate).toFixed(2);
         const tooLong = breakMins >= spanMins;
+        const times = {
+          shift: formatMinutesHM(spanMins),
+          breakTime: formatMinutesHM(breakMins),
+          work: formatMinutesHM(workMins),
+          pay,
+        };
         summary.textContent = tooLong
-          ? `Shift ${formatMinutesHM(spanMins)} · Break ${formatMinutesHM(breakMins)} — the break covers the whole shift, so there's no work time.`
-          : `Shift ${formatMinutesHM(spanMins)} · Break ${formatMinutesHM(breakMins)} · Work ${formatMinutesHM(workMins)} · $${pay}`;
+          ? tx("Shift {shift} · Break {breakTime} — the break covers the whole shift, so there's no work time.", times)
+          : tx("Shift {shift} · Break {breakTime} · Work {work} · ${pay}", times);
         summary.classList.toggle("text-destructive", tooLong);
       }
 
@@ -383,7 +391,7 @@
         if (isOpening) {
           editingLogId = null;
           document.getElementById("modalTitle").textContent =
-            "Add Past Work Entry";
+            tx("Add Past Work Entry");
           document.getElementById("manualForm").reset();
           clearManualEntryError();
           // End date defaults to the same day as start — the common case
@@ -405,7 +413,7 @@
         if (!log) return;
 
         editingLogId = id;
-        document.getElementById("modalTitle").textContent = "Edit Work Entry";
+        document.getElementById("modalTitle").textContent = tx("Edit Work Entry");
         clearManualEntryError();
 
         const startObj = new Date(log.startTimeISO);
@@ -470,7 +478,7 @@
 
         if (endMs <= startMs) {
           showManualEntryError(
-            "End date/time must be after the start date/time.",
+            tx("End date/time must be after the start date/time."),
           );
           return;
         }
@@ -482,14 +490,14 @@
         // 09:16-11:30 with a 173-minute break, billed as 0h on invoice #20).
         const breakMinsTyped = parseInt(breakInput && breakInput.value);
         if (Number.isFinite(breakMinsTyped) && breakMinsTyped < 0) {
-          setFieldError(breakInput, "Break can't be negative.");
+          setFieldError(breakInput, tx("Break can't be negative."));
           return;
         }
         if (breakMins * 60 * 1000 >= grossMs) {
           const shiftMins = Math.round(grossMs / 60000);
           setFieldError(
             breakInput,
-            `Break (${breakMins} min) must be shorter than the shift (${shiftMins} min).`,
+            tx("Break ({n} min) must be shorter than the shift ({shift} min).", { n: breakMins, shift: shiftMins }),
           );
           return;
         }
@@ -501,7 +509,11 @@
         if (overlap) {
           const fmt = (iso) => new Date(iso).toTimeString().substring(0, 5);
           showManualEntryError(
-            `This overlaps your entry on ${overlap.date} (${fmt(overlap.startTimeISO)}–${fmt(overlap.endTimeISO)}), so that time would be counted twice. To add forgotten work, edit that entry and raise its Work Time instead.`,
+            tx("This overlaps your entry on {date} ({start}–{end}), so that time would be counted twice. To add forgotten work, edit that entry and raise its Work Time instead.", {
+              date: overlap.date,
+              start: fmt(overlap.startTimeISO),
+              end: fmt(overlap.endTimeISO),
+            }),
           );
           return;
         }
@@ -510,7 +522,7 @@
           const hours = (grossMs / (1000 * 60 * 60)).toFixed(1);
           if (
             !confirm(
-              `This entry spans ${hours} hours, which is unusually long for a single shift. Save it anyway?`,
+              tx("This entry spans {n} hours, which is unusually long for a single shift. Save it anyway?", { n: hours }),
             )
           ) {
             return;
@@ -572,13 +584,17 @@
         const fmt = (iso) => {
           const d = iso ? new Date(iso) : null;
           return d && !isNaN(d.getTime())
-            ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            ? appTime(d, { hour: "2-digit", minute: "2-digit" })
             : "?";
         };
         const confirmed = confirm(
-          `Delete the time entry for ${log.date || "this day"}?
-
-${fmt(log.startTimeISO)} – ${fmt(log.endTimeISO)}, ${hours.toFixed(2)} hours ($${pay.toFixed(2)}). This cannot be undone.`,
+          tx("Delete the time entry for {date}?", { date: log.date || tx("this day") }) + "\n\n" +
+            tx("{start} – {end}, {n} hours (${pay}). This cannot be undone.", {
+              start: fmt(log.startTimeISO),
+              end: fmt(log.endTimeISO),
+              n: hours.toFixed(2),
+              pay: pay.toFixed(2),
+            }),
         );
         if (!confirmed) return;
         deleteLog(id);
@@ -588,9 +604,13 @@ ${fmt(log.startTimeISO)} – ${fmt(log.endTimeISO)}, ${hours.toFixed(2)} hours (
         const exp = expenses.find((e) => e.id === id);
         if (!exp) return;
         const confirmed = confirm(
-          `Delete the expense "${exp.title || "Untitled"}"?
-
-$${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${exp.fileName ? ", including its attached receipt" : ""}. This cannot be undone.`,
+          tx('Delete the expense "{title}"?', { title: exp.title || tx("Untitled") }) + "\n\n" +
+            tx(
+              exp.fileName
+                ? "${amount} on {date}, including its attached receipt. This cannot be undone."
+                : "${amount} on {date}. This cannot be undone.",
+              { amount: (Number(exp.amount) || 0).toFixed(2), date: exp.date || tx("an unknown date") },
+            ),
         );
         if (!confirmed) return;
         deleteExpense(id);
@@ -629,9 +649,7 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
         const isOpening = modal.classList.contains("hidden");
         if (isOpening) {
           document.getElementById("expenseForm").reset();
-          document.getElementById("eDate").value = new Date()
-            .toISOString()
-            .split("T")[0];
+          document.getElementById("eDate").value = localDateInputValue(new Date()); // local day, not UTC
         }
         modal.classList.toggle("hidden");
         modal.classList.toggle("flex");
@@ -709,11 +727,11 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
           tr.className = "hover:bg-slate-50/80 transition";
 
           let fileButtonHtml =
-            '<span class="text-slate-300 text-xs">No attachment</span>';
+            `<span class="text-slate-300 text-xs">${tx("No attachment")}</span>`;
           if (expenseHasReceipt(item)) {
             fileButtonHtml = `
                         <button onclick="viewAttachment(${item.id})" class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-medium rounded-lg border border-indigo-200 transition">
-                            <i class="fa-solid fa-paperclip"></i> View File
+                            <i class="fa-solid fa-paperclip"></i> ${tx("View File")}
                         </button>
                     `;
           }
@@ -721,11 +739,11 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
           tr.innerHTML = `
                     <td class="px-6 py-4 font-medium text-slate-800 whitespace-nowrap">${item.date}</td>
                     <td class="px-6 py-4 font-medium text-slate-700">${escapeHtml(item.title)}</td>
-                    <td class="px-6 py-4"><span class="px-2.5 py-1 text-xs rounded-lg font-medium bg-slate-100 text-slate-600">${escapeHtml(item.category)}</span></td>
+                    <td class="px-6 py-4"><span class="px-2.5 py-1 text-xs rounded-lg font-medium bg-slate-100 text-slate-600">${escapeHtml(tx(item.category))}</span></td>
                     <td class="px-6 py-4 font-semibold text-purple-600 whitespace-nowrap">$${item.amount.toFixed(2)}</td>
                     <td class="px-6 py-4 whitespace-nowrap">${fileButtonHtml}</td>
-                    <td class="px-6 py-4 text-right whitespace-nowrap">
-                        <button onclick="confirmDeleteExpense(${item.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="Delete Expense">
+                    <td class="px-6 py-4 text-end whitespace-nowrap">
+                        <button onclick="confirmDeleteExpense(${item.id})" class="text-slate-400 hover:text-rose-600 transition px-2 py-1" title="${tx("Delete Expense")}">
                             <i class="fa-solid fa-trash-can"></i>
                         </button>
                     </td>
@@ -780,12 +798,12 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
               entry = await downloadReceipt(item);
             } catch (err) {
               console.error("WorkLog Pro: couldn't download receipt:", err);
-              alert("This receipt is on your other device. Couldn't download it right now; check your connection and try again.");
+              alert(tx("This receipt is on your other device. Couldn't download it right now; check your connection and try again."));
               return;
             }
           }
           if (!entry || !entry.blob) {
-            alert("This receipt file couldn't be found on this device.");
+            alert(tx("This receipt file couldn't be found on this device."));
             return;
           }
           if (fileViewerObjectUrl) URL.revokeObjectURL(fileViewerObjectUrl);
@@ -799,7 +817,7 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
         const title = document.getElementById("fileViewerTitle");
         const downloadBtn = document.getElementById("fileDownloadBtn");
 
-        title.textContent = `Receipt: ${item.title} (${item.fileName || "Attachment"})`;
+        title.textContent = tx("Receipt: {title} ({file})", { title: item.title, file: item.fileName || tx("Attachment") });
         downloadBtn.href = src;
         downloadBtn.download = item.fileName || "invoice_receipt";
 
@@ -821,8 +839,8 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
           container.innerHTML = `
                     <div class="text-center p-6">
                         <i class="fa-solid fa-file-lines text-5xl text-indigo-400 mb-3"></i>
-                        <p class="text-sm font-medium text-slate-700">${escapeHtml(item.fileName || "Document File")}</p>
-                        <p class="text-xs text-slate-400 mt-1">Preview not available directly for this file format.</p>
+                        <p class="text-sm font-medium text-slate-700">${escapeHtml(item.fileName || tx("Document File"))}</p>
+                        <p class="text-xs text-slate-400 mt-1">${tx("Preview not available directly for this file format.")}</p>
                     </div>
                 `;
         }
@@ -1002,7 +1020,7 @@ $${(Number(exp.amount) || 0).toFixed(2)} on ${exp.date || "an unknown date"}${ex
           : outstandingPayout;
 
         document.getElementById("statWorkedHours").textContent =
-          `${isNaN(totalWorkedHours) ? "0.00" : totalWorkedHours} hrs`;
+          tx("{n} hrs", { n: isNaN(totalWorkedHours) ? "0.00" : totalWorkedHours });
         document.getElementById("statEarnings").textContent =
           `$${(isNaN(totalWorkEarnings) ? 0 : totalWorkEarnings).toFixed(2)}`;
         document.getElementById("statExpenses").textContent =

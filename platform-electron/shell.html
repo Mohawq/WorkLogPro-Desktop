@@ -9,6 +9,8 @@
          Tailwind classes run `npm run css`. It's linked after the inline
          <style> below, the same order the Tailwind CDN script produced. -->
     <script src="../core/theme.js"></script>
+    <script src="../core/language-ar.js"></script>
+    <script src="../core/language.js"></script>
     <link rel="stylesheet" href="../styles/fontawesome.css" />
     <style>
       body {
@@ -106,7 +108,7 @@
             <button
               id="switchProjectBtn"
               onclick="requestSwitchProject()"
-              class="ml-1 text-xs text-indigo-300 hover:text-indigo-100 font-semibold underline decoration-dotted disabled:text-slate-500 disabled:no-underline disabled:cursor-not-allowed"
+              class="ms-1 text-xs text-indigo-300 hover:text-indigo-100 font-semibold underline decoration-dotted disabled:text-slate-500 disabled:no-underline disabled:cursor-not-allowed"
             >
               Switch
             </button>
@@ -153,9 +155,9 @@
           </div>
 
           <div
-            class="flex items-center gap-4 bg-slate-800/80 px-4 py-2 rounded-xl border border-slate-700 ml-2"
+            class="flex items-center gap-4 bg-slate-800/80 px-4 py-2 rounded-xl border border-slate-700 ms-2"
           >
-            <div class="text-right">
+            <div class="text-end">
               <div
                 id="liveClock"
                 class="text-lg font-bold font-mono tracking-wider text-indigo-300"
@@ -359,7 +361,7 @@
                     >
                     <div class="relative rounded-md shadow-sm">
                       <div
-                        class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400"
+                        class="pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3 text-slate-400"
                       >
                         $
                       </div>
@@ -370,7 +372,7 @@
                         step="0.50"
                         min="0"
                         onchange="saveRate()"
-                        class="block w-full rounded-xl border-slate-300 pl-8 pr-3 py-2 text-sm border focus:ring-2 focus:ring-primary focus:outline-none"
+                        class="block w-full rounded-xl border-slate-300 ps-8 pe-3 py-2 text-sm border focus:ring-2 focus:ring-primary focus:outline-none"
                       />
                     </div>
                     <p id="rateProjectHint" class="text-xs text-slate-400 mt-1">
@@ -419,6 +421,14 @@
                   Appears automatically on every generated invoice.
                 </p>
               </div>
+            </div>
+
+            <!-- App language — core/language.js -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+              <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
+                Language
+              </h2>
+              <div id="languageSettings"></div>
             </div>
 
             <!-- Light/dark — core/theme.js -->
@@ -480,13 +490,13 @@
                         required
                         minlength="6"
                         placeholder="Password"
-                        class="w-full px-3 py-2 pr-9 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-primary focus:outline-none"
+                        class="w-full px-3 py-2 pe-9 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-primary focus:outline-none"
                       />
                       <button
                         type="button"
                         onclick="togglePasswordVisibility()"
                         title="Show/hide password"
-                        class="absolute inset-y-0 right-0 w-9 flex items-center justify-center text-slate-400 hover:text-slate-600"
+                        class="absolute inset-y-0 end-0 w-9 flex items-center justify-center text-slate-400 hover:text-slate-600"
                       >
                         <i id="authPasswordToggleIcon" class="fa-solid fa-eye text-xs"></i>
                       </button>
@@ -805,14 +815,14 @@
               onclick="toggleCollapsibleSection('logsHistory')"
               aria-expanded="true"
               aria-controls="logsHistoryBody"
-              class="w-full sm:flex-1 flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              class="w-full sm:flex-1 flex items-center justify-between gap-4 text-start rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <div>
                 <h2 class="text-lg font-bold text-slate-800">
                   Time Card History
                   <span
                     id="logsHistoryCount"
-                    class="ml-2 align-middle text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5"
+                    class="ms-2 align-middle text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5"
                   ></span>
                 </h2>
                 <p class="text-xs text-slate-400">
@@ -840,7 +850,7 @@
 
           <div id="logsHistoryBody">
           <div class="overflow-x-auto">
-            <table class="w-full text-left text-sm text-slate-600">
+            <table class="w-full text-start text-sm text-slate-600">
               <thead
                 class="bg-slate-50 text-slate-400 text-xs uppercase border-b border-slate-100"
               >
@@ -850,7 +860,7 @@
                   <th class="px-6 py-3 font-semibold">Break</th>
                   <th class="px-6 py-3 font-semibold">Net Hours</th>
                   <th class="px-6 py-3 font-semibold">Pay</th>
-                  <th class="px-6 py-3 font-semibold text-right">Action</th>
+                  <th class="px-6 py-3 font-semibold text-end">Action</th>
                 </tr>
               </thead>
               <tbody id="logsTableBody" class="divide-y divide-slate-100">
@@ -885,14 +895,14 @@
               onclick="toggleCollapsibleSection('expensesSection')"
               aria-expanded="true"
               aria-controls="expensesSectionBody"
-              class="w-full sm:flex-1 flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              class="w-full sm:flex-1 flex items-center justify-between gap-4 text-start rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <div>
                 <h2 class="text-lg font-bold text-slate-800">
                   Reimbursable Expenses
                   <span
                     id="expensesSectionCount"
-                    class="ml-2 align-middle text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5"
+                    class="ms-2 align-middle text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5"
                   ></span>
                 </h2>
                 <p class="text-xs text-slate-400">
@@ -920,7 +930,7 @@
 
           <div id="expensesSectionBody">
           <div class="overflow-x-auto">
-            <table class="w-full text-left text-sm text-slate-600">
+            <table class="w-full text-start text-sm text-slate-600">
               <thead
                 class="bg-slate-50 text-slate-400 text-xs uppercase border-b border-slate-100"
               >
@@ -930,7 +940,7 @@
                   <th class="px-6 py-3 font-semibold">Category</th>
                   <th class="px-6 py-3 font-semibold">Amount</th>
                   <th class="px-6 py-3 font-semibold">Receipt / Attachment</th>
-                  <th class="px-6 py-3 font-semibold text-right">Action</th>
+                  <th class="px-6 py-3 font-semibold text-end">Action</th>
                 </tr>
               </thead>
               <tbody id="expensesTableBody" class="divide-y divide-slate-100">
@@ -961,14 +971,14 @@
               onclick="toggleCollapsibleSection('invoicesSection')"
               aria-expanded="true"
               aria-controls="invoicesSectionBody"
-              class="w-full sm:flex-1 flex items-center justify-between gap-4 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              class="w-full sm:flex-1 flex items-center justify-between gap-4 text-start rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <div>
                 <h2 class="text-lg font-bold text-slate-800">
                   Invoice History
                   <span
                     id="invoicesSectionCount"
-                    class="ml-2 align-middle text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5"
+                    class="ms-2 align-middle text-xs font-semibold text-slate-500 bg-slate-100 rounded-full px-2 py-0.5"
                   ></span>
                 </h2>
                 <p class="text-xs text-slate-400">
@@ -996,7 +1006,7 @@
 
           <div id="invoicesSectionBody">
           <div class="overflow-x-auto">
-            <table class="w-full text-left text-sm text-slate-600">
+            <table class="w-full text-start text-sm text-slate-600">
               <thead
                 class="bg-slate-50 text-slate-400 text-xs uppercase border-b border-slate-100"
               >
@@ -1007,7 +1017,7 @@
                   <th class="px-6 py-3 font-semibold">Total</th>
                   <th class="px-6 py-3 font-semibold">Lang</th>
                   <th class="px-6 py-3 font-semibold">Status</th>
-                  <th class="px-6 py-3 font-semibold text-right">Action</th>
+                  <th class="px-6 py-3 font-semibold text-end">Action</th>
                 </tr>
               </thead>
               <tbody id="invoiceHistoryBody" class="divide-y divide-slate-100">
@@ -1356,7 +1366,7 @@
               type="file"
               id="eFile"
               accept="image/*,.pdf,.doc,.docx"
-              class="w-full px-3 py-1.5 border border-slate-300 rounded-xl text-xs text-slate-600 file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+              class="w-full px-3 py-1.5 border border-slate-300 rounded-xl text-xs text-slate-600 file:me-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
             />
             <p class="text-xs text-slate-400 mt-1">
               Supports image files, PDF documents, or receipts.
@@ -1572,7 +1582,7 @@
             </button>
             <button
               onclick="closeInvoicePreviewModal()"
-              class="text-slate-400 hover:text-slate-600 text-lg ml-2"
+              class="text-slate-400 hover:text-slate-600 text-lg ms-2"
             >
               <i class="fa-solid fa-xmark"></i>
             </button>
@@ -1679,7 +1689,7 @@
                 Work Summary
               </div>
               <div class="overflow-x-auto border border-slate-200 rounded-xl">
-                <table class="w-full text-left text-xs">
+                <table class="w-full text-start text-xs">
                   <thead class="bg-slate-50 text-slate-400 uppercase">
                     <tr>
                       <th class="px-2 py-1.5">Date</th>
@@ -1712,7 +1722,7 @@
                 </button>
               </div>
               <div class="overflow-x-auto border border-slate-200 rounded-xl">
-                <table class="w-full text-left text-xs">
+                <table class="w-full text-start text-xs">
                   <thead class="bg-slate-50 text-slate-400 uppercase">
                     <tr>
                       <th class="px-2 py-1.5">Description</th>
@@ -1748,7 +1758,7 @@
                   min="0"
                   value="0"
                   oninput="updateInvoiceDiscount(this.value)"
-                  class="w-24 text-right px-2 py-1 border border-slate-300 rounded-lg text-sm"
+                  class="w-24 text-end px-2 py-1 border border-slate-300 rounded-lg text-sm"
                 />
               </div>
               <div
@@ -1847,8 +1857,15 @@
       // both go to a native message box in main.js, which hands focus back
       // to the page afterwards. core/ keeps calling plain alert()/confirm().
       if (window.dialogAPI) {
-        window.alert = (message) => window.dialogAPI.alert(message);
-        window.confirm = (message) => window.dialogAPI.confirm(message);
+        // Windows lays a message box out left to right, so each Arabic line
+        // carries its own direction marks.
+        const lines = (message) =>
+          isAppRtl()
+            ? String(message ?? "").split("\n").map((l) => l && `\u202B${l}\u202C`).join("\n")
+            : message;
+        const buttons = () => ({ ok: tx("OK"), cancel: tx("Cancel") });
+        window.alert = (message) => window.dialogAPI.alert(lines(message), buttons());
+        window.confirm = (message) => window.dialogAPI.confirm(lines(message), buttons());
       }
     </script>
     <script src="../core/state.js"></script>
@@ -1884,20 +1901,20 @@
         logsHistory: {
           storageKey: "wt_ui_logs_history_collapsed",
           tbodyId: "logsTableBody",
-          one: "entry",
-          many: "entries",
+          one: "{n} entry",
+          many: "{n} entries",
         },
         expensesSection: {
           storageKey: "wt_ui_expenses_collapsed",
           tbodyId: "expensesTableBody",
-          one: "expense",
-          many: "expenses",
+          one: "{n} expense",
+          many: "{n} expenses",
         },
         invoicesSection: {
           storageKey: "wt_ui_invoice_history_collapsed",
           tbodyId: "invoiceHistoryBody",
-          one: "invoice",
-          many: "invoices",
+          one: "{n} invoice",
+          many: "{n} invoices",
         },
       };
 
@@ -1909,9 +1926,17 @@
         if (!body || !btn) return;
         body.classList.toggle("hidden", collapsed);
         btn.setAttribute("aria-expanded", String(!collapsed));
-        if (label) label.textContent = collapsed ? "Show" : "Hide";
+        if (label) label.textContent = collapsed ? tx("Show") : tx("Hide");
         if (chevron) chevron.classList.toggle("rotate-180", collapsed);
       }
+
+      document.addEventListener("applanguagechange", () => {
+        Object.keys(COLLAPSIBLE_SECTIONS).forEach((name) => {
+          const body = document.getElementById(name + "Body");
+          if (body) applySectionCollapsed(name, body.classList.contains("hidden"));
+          updateSectionCount(name);
+        });
+      });
 
       function toggleCollapsibleSection(name) {
         const cfg = COLLAPSIBLE_SECTIONS[name];
@@ -1932,7 +1957,7 @@
         const badge = document.getElementById(name + "Count");
         if (!tbody || !badge) return;
         const n = Number(tbody.dataset.count) || 0;
-        badge.textContent = n + " " + (n === 1 ? cfg.one : cfg.many);
+        badge.textContent = txCount(n, cfg.one, cfg.many);
         badge.classList.toggle("hidden", n === 0);
       }
 

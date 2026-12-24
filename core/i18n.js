@@ -1,4 +1,4 @@
-// core/i18n.js — EN/AR invoice strings.
+// core/i18n.js — EN/AR invoice strings (the app's own screens: core/language.js).
 // Pure data: the INVOICE_I18N dictionary consumed by
 // core/invoicing.js's generateInvoiceHTML(). RTL layout itself is handled
 // via CSS `direction` inside generateInvoiceHTML (see invoicing.js) rather
@@ -61,6 +61,7 @@
       const DEFAULT_LINE_DESCRIPTIONS_I18N = {
         "services rendered": { ar: "الخدمات المقدمة" },
         "normal shift": { ar: "دوام عادي" },
+        "manual entry": { ar: "إدخال يدوي" },
       };
 
       function localizeDefaultDescription(description, lang) {
@@ -68,5 +69,10 @@
         const entry =
           DEFAULT_LINE_DESCRIPTIONS_I18N[description.trim().toLowerCase()];
         return (entry && entry[lang]) || description;
+      }
+
+      // A shift note as the app's own screens show it.
+      function displayNote(note) {
+        return localizeDefaultDescription(note, getAppLanguage());
       }
 
